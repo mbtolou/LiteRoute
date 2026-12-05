@@ -774,23 +774,28 @@
               </div>
 
               <form @submit.prevent="sendAssistantMessage()" class="chat-composer">
-                <textarea
-                  id="chat-input"
-                  x-ref="chatInput"
-                  class="textarea"
-                  dir="rtl"
-                  rows="2"
-                  autocomplete="off"
-                  spellcheck="false"
-                  x-model="assistantInput"
-                  @dblclick="fillSampleChatPrompt()"
-                  @keydown.enter="onChatEnter($event)"
-                  placeholder="پیام یا دستور خود را بنویسید..."
-                  title="Enter برای ارسال، Shift+Enter خط جدید، دابل‌کلیک برای درج نمونه"
-                ></textarea>
-                <button type="submit" class="btn btn-primary" :disabled="busy.assistant || !assistantInput.trim()">
-                  <span x-text="busy.assistant ? 'در حال ارسال...' : 'ارسال'"></span>
-                </button>
+                <div class="composer-hint">
+                  هر اطلاعاتی (آدرس سرویس، کلید API، نام مدل، نام مشتری یا دستور) را یکجا بچسبانید؛ LiteRoute خودش تشخیص می‌دهد، فقط اطلاعات ناقص را می‌پرسد و پس از تست اتصال، سرویس و مدل و استراتژی را ثبت می‌کند.
+                </div>
+                <div class="composer-row">
+                  <textarea
+                    id="chat-input"
+                    x-ref="chatInput"
+                    class="textarea"
+                    dir="rtl"
+                    rows="3"
+                    autocomplete="off"
+                    spellcheck="false"
+                    x-model="assistantInput"
+                    @dblclick="fillSampleChatPrompt()"
+                    @keydown.enter="onChatEnter($event)"
+                    placeholder="مثلاً: https://openrouter.ai/api/v1 با کلید sk-or-v1-... و مدل deepseek/deepseek-chat برای مشتری Fintech"
+                    title="Enter برای ارسال، Shift+Enter خط جدید، دابل‌کلیک برای درج نمونه"
+                  ></textarea>
+                  <button type="submit" class="btn btn-primary" :disabled="busy.assistant || !assistantInput.trim()">
+                    <span x-text="busy.assistant ? 'در حال ارسال...' : 'ارسال'"></span>
+                  </button>
+                </div>
               </form>
             </div>
           </div>

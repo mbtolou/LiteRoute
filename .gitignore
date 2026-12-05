@@ -11,3 +11,4 @@ config.json
 usage.jsonl
 users.json
 *.tmp
+.aistudio/
