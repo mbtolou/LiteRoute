@@ -1,0 +1,1173 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LiteRoute — راه‌اندازی و ورود</title>
+    <link rel="stylesheet" href="/style.css" />
+    <style>
+      .auth-root {
+        min-height: 100vh;
+        width: 100%;
+        position: relative;
+        background:
+          radial-gradient(760px circle at 15% 12%, rgba(124, 92, 255, 0.14), transparent 62%),
+          radial-gradient(640px circle at 85% 88%, rgba(45, 212, 191, 0.1), transparent 60%),
+          var(--bg);
+      }
+
+      /* Password / API key visibility wrapper */
+      .pw-field-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+      .pw-field-wrap .input {
+        padding-right: 40px;
+      }
+      .pw-toggle-btn {
+        position: absolute;
+        right: 6px;
+        top: 50%;
+        transform: translateY(-50%);
+        width: 30px;
+        height: 30px;
+        border: none;
+        border-radius: 4px;
+        background: transparent;
+        color: var(--text-muted);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        transition: color 140ms ease, background-color 140ms ease;
+      }
+      .pw-toggle-btn:hover {
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.06);
+      }
+      .pw-toggle-btn:focus-visible {
+        outline: 2px solid var(--accent-2);
+        outline-offset: 1px;
+      }
+
+      /* Full-screen unboxed wizard */
+      .wizard-fullscreen {
+        min-height: 100vh;
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        padding: 18px clamp(18px, 4vw, 52px) 24px;
+        gap: 24px;
+      }
+      .wizard-topbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        padding-bottom: 16px;
+        border-bottom: 1px solid var(--border);
+      }
+      .wizard-brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .wizard-steps {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      .wizard-step {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        font-size: 13px;
+        color: var(--text-muted);
+        border-bottom: 2px solid transparent;
+        transition: color 150ms ease, border-color 150ms ease;
+      }
+      .wizard-step-num {
+        width: 20px;
+        height: 20px;
+        border-radius: 4px;
+        display: grid;
+        place-items: center;
+        font-size: 11.5px;
+        font-weight: 700;
+        background: var(--surface-subtle);
+        border: 1px solid var(--border);
+        color: var(--text-muted);
+      }
+      .wizard-step.is-current {
+        color: var(--text);
+        font-weight: 600;
+        border-bottom-color: var(--accent);
+      }
+      .wizard-step.is-current .wizard-step-num {
+        background: rgba(124, 92, 255, 0.2);
+        border-color: var(--accent);
+        color: #fff;
+      }
+      .wizard-step.is-done {
+        color: var(--success);
+      }
+      .wizard-step.is-done .wizard-step-num {
+        background: rgba(34, 197, 94, 0.16);
+        border-color: rgba(34, 197, 94, 0.45);
+        color: var(--success);
+      }
+      .wizard-step-divider {
+        width: 18px;
+        height: 1px;
+        background: var(--border);
+      }
+
+      .wizard-stage {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+      }
+      .wizard-centered {
+        flex: 1;
+        width: 100%;
+        max-width: 500px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 20px;
+        padding: 12px 0;
+      }
+      .wizard-hero-title {
+        margin: 0 0 6px;
+        font-size: 24px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+      .wizard-hero-sub {
+        margin: 0;
+        font-size: 14px;
+        color: var(--text-muted);
+        line-height: 1.65;
+      }
+
+      .wizard-split-wrap {
+        flex: 1;
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 22px;
+      }
+      .wizard-split {
+        flex: 1;
+        display: grid;
+        grid-template-columns: minmax(340px, 460px) minmax(0, 1fr);
+        gap: 36px;
+        align-items: stretch;
+      }
+      .wizard-config-pane {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        align-content: start;
+      }
+      .wizard-models-pane {
+        border-right: 1px solid var(--border);
+        padding-right: 36px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-height: 0;
+      }
+      .model-list {
+        flex: 1;
+        min-height: 280px;
+        max-height: calc(100vh - 290px);
+        overflow-y: auto;
+        display: grid;
+        gap: 7px;
+        align-content: start;
+        padding-left: 4px;
+      }
+      .model-item {
+        width: 100%;
+        text-align: right;
+        background: var(--surface-subtle);
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        padding: 10px 13px;
+        cursor: pointer;
+        color: var(--text);
+        font-family: inherit;
+        transition: border-color 140ms ease, background-color 140ms ease;
+      }
+      .model-item:hover {
+        border-color: var(--border-strong);
+        background: var(--surface-hover);
+      }
+      .model-item.is-selected {
+        border-color: var(--accent);
+        background: rgba(124, 92, 255, 0.14);
+      }
+      .wizard-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        border-top: 1px solid var(--border);
+        padding-top: 16px;
+      }
+      .summary-lines {
+        display: grid;
+        gap: 0;
+        border-top: 1px solid var(--border);
+      }
+      .summary-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 14px 0;
+        border-bottom: 1px solid var(--border);
+        font-size: 14px;
+      }
+
+      /* Normal login screen */
+      .login-page-shell {
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        padding: 18px clamp(18px, 4vw, 52px) 28px;
+      }
+      .login-header-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding-bottom: 14px;
+      }
+      .login-center-stage {
+        flex: 1;
+        display: grid;
+        place-items: center;
+        padding: 16px 0 32px;
+      }
+      .login-card {
+        width: 100%;
+        max-width: 430px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 28px;
+        box-shadow: 0 22px 54px rgba(0, 0, 0, 0.48);
+      }
+      .mode-switch {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4px;
+        background: var(--surface-subtle);
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        padding: 4px;
+        margin-bottom: 14px;
+      }
+      .mode-btn {
+        appearance: none;
+        border: none;
+        border-radius: 4px;
+        padding: 8px 10px;
+        min-height: 36px;
+        font-family: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        color: var(--text-muted);
+        background: transparent;
+        transition: all 150ms ease;
+      }
+      .mode-btn.is-active {
+        background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+        color: #fff;
+      }
+      .auth-error-box {
+        padding: 10px 12px;
+        border-radius: 5px;
+        background: rgba(239, 68, 68, 0.1);
+        border: 1px solid rgba(239, 68, 68, 0.35);
+        color: #fca5a5;
+        font-size: 13px;
+        line-height: 1.6;
+        display: grid;
+        gap: 8px;
+      }
+      .field-hint {
+        margin-top: 4px;
+        font-size: 11.5px;
+        color: var(--text-dim);
+      }
+
+      @media (max-width: 900px) {
+        .wizard-split {
+          grid-template-columns: 1fr;
+          gap: 24px;
+        }
+        .wizard-models-pane {
+          border-right: none;
+          border-top: 1px solid var(--border);
+          padding-right: 0;
+          padding-top: 20px;
+        }
+        .model-list {
+          max-height: 360px;
+        }
+        .wizard-step-divider {
+          display: none;
+        }
+      }
+      @media (max-width: 520px) {
+        .login-card {
+          padding: 20px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="auth-root" x-data="loginPage()" x-init="init()">
+      <!-- LOADING -->
+      <template x-if="loading">
+        <div class="login-page-shell">
+          <div class="login-center-stage">
+            <div style="width: 100%; max-width: 420px; display: grid; gap: 12px;">
+              <div class="skeleton" style="height: 40px;"></div>
+              <div class="skeleton" style="height: 40px;"></div>
+              <div class="skeleton" style="height: 42px;"></div>
+            </div>
+          </div>
+        </div>
+      </template>
+
+      <!-- FULL-SCREEN UNBOXED WIZARD (FIRST RUN) -->
+      <template x-if="!loading && needsSetup">
+        <section class="wizard-fullscreen">
+          <header class="wizard-topbar">
+            <div class="wizard-brand">
+              <div class="brand-mark">LR</div>
+              <div>
+                <h1 style="margin: 0; font-size: 18px; font-weight: 700;">LiteRoute</h1>
+                <p style="margin: 2px 0 0; font-size: 12px; color: var(--text-muted);">راه‌اندازی اولیه مسیریاب محلی</p>
+              </div>
+            </div>
+
+            <nav class="wizard-steps" aria-label="مراحل راه‌اندازی">
+              <div class="wizard-step" :class="{ 'is-current': step === 1, 'is-done': step > 1 }">
+                <span class="wizard-step-num num">1</span>
+                <span>دسترسی</span>
+              </div>
+              <span class="wizard-step-divider"></span>
+              <div class="wizard-step" :class="{ 'is-current': step === 2, 'is-done': step > 2 }">
+                <span class="wizard-step-num num">2</span>
+                <span>سرویس و مدل دستیار</span>
+              </div>
+              <span class="wizard-step-divider"></span>
+              <div class="wizard-step" :class="{ 'is-current': step === 3 }">
+                <span class="wizard-step-num num">3</span>
+                <span>تأیید و ورود</span>
+              </div>
+            </nav>
+
+            <button type="button" class="btn btn-secondary btn-sm" @click="openResetModal()" title="ریست تنظیمات و بازگشت به شروع">
+              ریست
+            </button>
+          </header>
+
+          <div class="wizard-stage">
+            <!-- STEP 1: User/Password OR Master Key (Full-screen, unboxed) -->
+            <div x-show="step === 1" class="wizard-centered">
+              <div>
+                <h2 class="wizard-hero-title">تنظیم دسترسی مدیر</h2>
+                <p class="wizard-hero-sub">
+                  نام کاربری و کلمه عبور بسازید یا با کلید مستر چاپ‌شده در ترمینال ادامه دهید.
+                </p>
+              </div>
+
+              <div class="mode-switch" style="margin-bottom: 0;">
+                <button type="button" class="mode-btn" :class="{ 'is-active': authMethod === 'user' }" @click="authMethod = 'user'; errorMsg = ''">
+                  تعریف کاربر و رمز
+                </button>
+                <button type="button" class="mode-btn" :class="{ 'is-active': authMethod === 'master' }" @click="authMethod = 'master'; errorMsg = ''">
+                  کلید مستر (Master Key)
+                </button>
+              </div>
+
+              <form x-show="authMethod === 'user'" @submit.prevent="nextFromStep1()" class="form-grid">
+                <div class="field">
+                  <label for="setup-user">نام کاربری</label>
+                  <input id="setup-user" class="input mono" type="text" x-model="username" @dblclick="fillSampleCredentials()" required minlength="3" autocomplete="username" placeholder="admin (دابل‌کلیک = درج نمونه)" />
+                </div>
+                <div class="field">
+                  <label for="setup-pass">کلمه عبور (حداقل ۶ کاراکتر)</label>
+                  <div class="pw-field-wrap">
+                    <input id="setup-pass" class="input mono" :type="showPw.setupPass ? 'text' : 'password'" x-model="password" @dblclick="fillSampleCredentials()" required minlength="6" autocomplete="new-password" placeholder="••••••" />
+                    <button type="button" class="pw-toggle-btn" @click="showPw.setupPass = !showPw.setupPass" :aria-label="showPw.setupPass ? 'مخفی کردن کلمه عبور' : 'نمایش کلمه عبور'" :title="showPw.setupPass ? 'مخفی کردن' : 'نمایش'">
+                      <svg x-show="!showPw.setupPass" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                      <svg x-show="showPw.setupPass" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="setup-pass2">تکرار کلمه عبور</label>
+                  <div class="pw-field-wrap">
+                    <input id="setup-pass2" class="input mono" :type="showPw.setupPass2 ? 'text' : 'password'" x-model="confirmPassword" @dblclick="fillSampleCredentials()" required minlength="6" autocomplete="new-password" placeholder="••••••" />
+                    <button type="button" class="pw-toggle-btn" @click="showPw.setupPass2 = !showPw.setupPass2" :aria-label="showPw.setupPass2 ? 'مخفی کردن تکرار کلمه عبور' : 'نمایش تکرار کلمه عبور'" :title="showPw.setupPass2 ? 'مخفی کردن' : 'نمایش'">
+                      <svg x-show="!showPw.setupPass2" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                      <svg x-show="showPw.setupPass2" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <template x-if="errorMsg">
+                  <div class="auth-error-box" x-text="errorMsg"></div>
+                </template>
+                <button type="submit" class="btn btn-primary" style="width: 100%; min-height: 40px;">مرحله بعد</button>
+              </form>
+
+              <form x-show="authMethod === 'master'" @submit.prevent="nextFromStep1()" class="form-grid">
+                <div class="field">
+                  <label for="wiz-master">کلید مستر (چاپ‌شده در ترمینال)</label>
+                  <div class="pw-field-wrap">
+                    <input id="wiz-master" class="input mono" :type="showPw.wizMaster ? 'text' : 'password'" x-model="masterKey" required placeholder="sk-lr-master-..." />
+                    <button type="button" class="pw-toggle-btn" @click="showPw.wizMaster = !showPw.wizMaster" :aria-label="showPw.wizMaster ? 'مخفی کردن کلید مستر' : 'نمایش کلید مستر'" :title="showPw.wizMaster ? 'مخفی کردن' : 'نمایش'">
+                      <svg x-show="!showPw.wizMaster" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                      <svg x-show="showPw.wizMaster" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <template x-if="errorMsg">
+                  <div class="auth-error-box" x-text="errorMsg"></div>
+                </template>
+                <button type="submit" class="btn btn-primary" style="width: 100%; min-height: 40px;">مرحله بعد</button>
+              </form>
+            </div>
+
+            <!-- STEP 2: FULL-SCREEN TWO-HALF SPLIT (OpenRouter / Custom API Tabs + Live Model Browser) -->
+            <div x-show="step === 2" class="wizard-split-wrap">
+              <div class="wizard-split">
+                <!-- Config Column -->
+                <div class="wizard-config-pane">
+                  <div>
+                    <h2 style="margin: 0 0 4px; font-size: 20px; font-weight: 700;">اتصال به OpenRouter یا API سفارشی</h2>
+                    <p style="margin: 0; font-size: 13.5px; color: var(--text-muted); line-height: 1.6;">
+                      کلید سرویس را وارد کنید تا لیست مدل‌ها دریافت و آماده استفاده شود.
+                    </p>
+                  </div>
+
+                  <div class="mode-switch" style="margin-bottom: 0;">
+                    <button type="button" class="mode-btn" :class="{ 'is-active': keySource === 'openrouter' }" @click="selectKeySource('openrouter')">
+                      OpenRouter
+                    </button>
+                    <button type="button" class="mode-btn" :class="{ 'is-active': keySource === 'custom' }" @click="selectKeySource('custom')">
+                      سایت دیگر / API سفارشی
+                    </button>
+                  </div>
+
+                  <template x-if="keySource === 'openrouter'">
+                    <div class="form-grid">
+                      <div class="field">
+                        <label for="or-url">آدرس OpenRouter</label>
+                        <input id="or-url" class="input mono" type="url" x-model="wizProvider.baseUrl" readonly />
+                      </div>
+                      <div class="field">
+                        <label for="or-key">کلید API از OpenRouter</label>
+                        <div class="pw-field-wrap">
+                          <input id="or-key" class="input mono" :type="showPw.orKey ? 'text' : 'password'" x-model="wizProvider.apiKey" @dblclick="fillSampleWizardProvider()" autocomplete="off" placeholder="sk-or-v1-... (دابل‌کلیک = نمونه تست)" />
+                          <button type="button" class="pw-toggle-btn" @click="showPw.orKey = !showPw.orKey" :aria-label="showPw.orKey ? 'مخفی کردن کلید OpenRouter' : 'نمایش کلید OpenRouter'" :title="showPw.orKey ? 'مخفی کردن' : 'نمایش'">
+                            <svg x-show="!showPw.orKey" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                            <svg x-show="showPw.orKey" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                          </button>
+                        </div>
+                        <div class="field-hint">برای بررسی سریع کلید، دابل‌کلیک کنید یا کلید واقعی OpenRouter را وارد نمایید.</div>
+                      </div>
+                    </div>
+                  </template>
+
+                  <template x-if="keySource === 'custom'">
+                    <div class="form-grid">
+                      <div class="field">
+                        <label for="wiz-preset">انتخاب سایت / Preset</label>
+                        <select id="wiz-preset" class="select" x-model="wizProvider.preset" @change="onWizardPresetChange()">
+                          <template x-for="p in presets" :key="p.id">
+                            <option :value="p.id" x-text="p.name"></option>
+                          </template>
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label for="wiz-url">آدرس Base URL</label>
+                        <input id="wiz-url" class="input mono" type="url" x-model="wizProvider.baseUrl" @dblclick="fillSampleWizardProvider()" placeholder="https://api.example.com/v1" />
+                      </div>
+                      <div class="field">
+                        <label for="wiz-key">کلید API</label>
+                        <div class="pw-field-wrap">
+                          <input id="wiz-key" class="input mono" :type="showPw.wizKey ? 'text' : 'password'" x-model="wizProvider.apiKey" @dblclick="fillSampleWizardProvider()" autocomplete="off" placeholder="sk-... (دابل‌کلیک = نمونه تست)" />
+                          <button type="button" class="pw-toggle-btn" @click="showPw.wizKey = !showPw.wizKey" :aria-label="showPw.wizKey ? 'مخفی کردن کلید API' : 'نمایش کلید API'" :title="showPw.wizKey ? 'مخفی کردن' : 'نمایش'">
+                            <svg x-show="!showPw.wizKey" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                            <svg x-show="showPw.wizKey" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+
+                  <div style="border-top: 1px solid var(--border); padding-top: 8px;">
+                    <button type="button" class="btn btn-secondary btn-sm" @click="showAdvancedParams = !showAdvancedParams">
+                      <span x-text="showAdvancedParams ? 'بستن پارامترهای تکمیلی اتصال −' : 'پارامترهای تکمیلی اتصال (اختیاری) +'"></span>
+                    </button>
+                  </div>
+
+                  <div x-show="showAdvancedParams" class="form-grid" style="padding: 12px; border: 1px solid var(--border); border-radius: 5px; background: rgba(255, 255, 255, 0.02);">
+                    <div class="form-row-2" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                      <div class="field">
+                        <label for="wiz-auth-type">نوع احراز هویت</label>
+                        <select id="wiz-auth-type" class="select mono" x-model="wizProvider.authType">
+                          <option value="auto">auto</option>
+                          <option value="bearer">Bearer</option>
+                          <option value="x-api-key">x-api-key</option>
+                          <option value="api-key">api-key</option>
+                          <option value="anthropic">Anthropic</option>
+                          <option value="none">None</option>
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label for="wiz-org">Organization ID</label>
+                        <input id="wiz-org" class="input mono" type="text" x-model="wizProvider.organization" placeholder="org-..." />
+                      </div>
+                    </div>
+                    <div class="form-row-2" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                      <div class="field">
+                        <label for="wiz-site-url">HTTP-Referer</label>
+                        <input id="wiz-site-url" class="input mono" type="text" x-model="wizProvider.siteUrl" placeholder="https://literoute.local" />
+                      </div>
+                      <div class="field">
+                        <label for="wiz-app-title">X-Title</label>
+                        <input id="wiz-app-title" class="input mono" type="text" x-model="wizProvider.appTitle" placeholder="LiteRoute" />
+                      </div>
+                    </div>
+                    <div class="field">
+                      <label for="wiz-extra-headers">هدرهای اضافه (Key: Value یا JSON)</label>
+                      <textarea id="wiz-extra-headers" class="textarea mono" rows="2" x-model="wizProvider.extraHeadersText" placeholder="X-Custom-Header: value"></textarea>
+                    </div>
+                  </div>
+
+                  <button type="button" class="btn btn-primary" style="min-height: 40px;" @click="probeWizardProvider()" :disabled="probing || !wizProvider.baseUrl">
+                    <span x-text="probing ? 'در حال کوئری مدل‌ها...' : 'دریافت لیست مدل‌ها از API'"></span>
+                  </button>
+
+                  <template x-if="errorMsg">
+                    <div class="auth-error-box">
+                      <div x-text="errorMsg"></div>
+                      <template x-if="probeErrorNeedsReauth">
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                          <span style="font-size: 12px; color: var(--text-muted);">کلید معتبر جدیدی وارد کنید یا نوع Auth/هدرها را بررسی نمایید.</span>
+                          <button type="button" class="btn btn-secondary btn-sm" @click="showAdvancedParams = true">تنظیم پارامترهای اتصال</button>
+                        </div>
+                      </template>
+                    </div>
+                  </template>
+
+                  <div class="field">
+                    <label for="manual-model">مدل پایه دستیار (انتخاب از لیست یا تایپ دستی)</label>
+                    <input id="manual-model" class="input mono" type="text" x-model="selectedAssistantModel" @dblclick="fillSampleAssistantModel()" placeholder="nvidia/nemotron-3.5-lightning:free" />
+                  </div>
+                </div>
+
+                <!-- Live Model Browser Column -->
+                <div class="wizard-models-pane">
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+                    <strong style="font-size: 16px;">مدل‌های در دسترس و مشخصات</strong>
+                    <span class="meta-line num" x-show="probeDone" x-text="filteredWizardModels().length + ' از ' + allModelsCount + ' مدل'"></span>
+                  </div>
+
+                  <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                    <input class="input mono" style="flex: 1; min-width: 160px; min-height: 36px; padding: 6px 12px; font-size: 13px;"
+                           type="text" x-model="modelSearch" placeholder="جستجوی نام مدل..." />
+                    <label class="checkbox-row" style="font-size: 13px; white-space: nowrap;">
+                      <input type="checkbox" x-model="onlyFreeFilter" />
+                      <span>فقط رایگان</span>
+                    </label>
+                  </div>
+
+                  <template x-if="!probeDone && !probing">
+                    <div class="empty-state" style="flex: 1; display: grid; place-content: center; border: 1px dashed var(--border); border-radius: 6px;">
+                      <p class="empty-title" style="font-size: 15px;">لیست مدل‌ها هنوز دریافت نشده</p>
+                      <p class="empty-desc" style="font-size: 13px;">
+                        کلید را وارد کنید و دکمه «دریافت لیست مدل‌ها از API» را بزنید تا مدل‌های فعال و قیمت هر مدل نمایش داده شوند.
+                      </p>
+                    </div>
+                  </template>
+
+                  <template x-if="probing">
+                    <div style="display: grid; gap: 10px; padding: 8px 0;">
+                      <div class="skeleton" style="height: 58px;"></div>
+                      <div class="skeleton" style="height: 58px;"></div>
+                      <div class="skeleton" style="height: 58px;"></div>
+                      <div class="skeleton" style="height: 58px;"></div>
+                    </div>
+                  </template>
+
+                  <div class="model-list" x-show="probeDone && !probing">
+                    <template x-for="m in filteredWizardModels()" :key="m.id">
+                      <button type="button" class="model-item" :class="{ 'is-selected': selectedAssistantModel === m.id }" @click="selectedAssistantModel = m.id">
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                          <span class="mono" style="font-size: 13px; font-weight: 600; word-break: break-all;" x-text="m.id"></span>
+                          <span class="status-text" style="font-size: 11.5px; flex-shrink: 0;"
+                                :class="m.isFree ? 'status-ok' : (m.pricingKnown ? 'status-warn' : 'status-muted')"
+                                x-text="m.isFree ? 'رایگان' : (m.pricingKnown ? 'پولی' : 'نامشخص')"></span>
+                        </div>
+                        <div class="meta-line" style="margin-top: 5px; font-size: 12px;">
+                          <template x-if="recommendedModel && recommendedModel.id === m.id">
+                            <span class="status-text status-ok" style="font-size: 11.5px;">پیشنهادی ·</span>
+                          </template>
+                          <span x-text="formatContext(m.contextLength)"></span>
+                          <span class="sep">·</span>
+                          <span class="num" x-text="formatModelPrice(m)"></span>
+                          <template x-if="m.modality">
+                            <span>
+                              <span class="sep">·</span>
+                              <span class="mono" x-text="m.modality"></span>
+                            </span>
+                          </template>
+                        </div>
+                      </button>
+                    </template>
+                  </div>
+                </div>
+              </div>
+
+              <div class="wizard-footer">
+                <button type="button" class="btn btn-secondary" @click="step = 1; errorMsg = ''">مرحله قبل</button>
+                <div style="display: flex; gap: 10px;">
+                  <button type="button" class="btn btn-secondary" @click="skipProviderStep()">رد شدن</button>
+                  <button type="button" class="btn btn-primary" @click="nextFromStep2()">مرحله بعد</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- STEP 3: Confirm & Enter Main Chat Panel (Full-screen, unboxed) -->
+            <div x-show="step === 3" class="wizard-centered" style="max-width: 560px;">
+              <div>
+                <h2 class="wizard-hero-title">آماده‌ی ورود به پنل تعاملی</h2>
+                <p class="wizard-hero-sub">
+                  تنظیمات اولیه را مرور کنید؛ پس از ورود، نتیجه تست اتصال در چت دستیار درج می‌شود.
+                </p>
+              </div>
+
+              <div class="summary-lines">
+                <div class="summary-row">
+                  <span style="color: var(--text-muted);">نوع دسترسی</span>
+                  <strong class="mono" x-text="authMethod === 'master' ? 'Master Key' : username"></strong>
+                </div>
+                <div class="summary-row">
+                  <span style="color: var(--text-muted);">سرویس متصل</span>
+                  <strong class="mono" x-text="skipProvider ? 'تنظیم بعدی از پنل' : wizProvider.name"></strong>
+                </div>
+                <div class="summary-row">
+                  <span style="color: var(--text-muted);">مدل پایه دستیار</span>
+                  <strong class="mono" style="font-size: 13px;" x-text="skipProvider ? 'انتخاب خودکار' : (selectedAssistantModel || 'اولین مدل رایگان')"></strong>
+                </div>
+              </div>
+
+              <template x-if="errorMsg">
+                <div class="auth-error-box" x-text="errorMsg"></div>
+              </template>
+
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 8px;">
+                <button type="button" class="btn btn-secondary" @click="step = 2; errorMsg = ''" :disabled="submitting">بازگشت</button>
+                <button type="button" class="btn btn-primary" style="min-height: 40px;" @click="submitSetup()" :disabled="submitting">
+                  <span x-text="submitting ? 'در حال ورود...' : 'ورود به پنل تعاملی'"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </template>
+
+      <!-- NORMAL LOGIN (AFTER SETUP) -->
+      <template x-if="!loading && !needsSetup">
+        <div class="login-page-shell">
+          <header class="login-header-bar">
+            <div class="wizard-brand">
+              <div class="brand-mark">LR</div>
+              <div>
+                <div style="font-size: 16px; font-weight: 700;">LiteRoute</div>
+                <div style="font-size: 11.5px; color: var(--text-muted);">مسیریاب محلی هوش مصنوعی</div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" @click="openResetModal()" title="ریست تنظیمات و بازگشت به ویزارد اولیه">
+              ریست تنظیمات
+            </button>
+          </header>
+
+          <div class="login-center-stage">
+            <section class="login-card">
+              <div style="margin-bottom: 18px;">
+                <h1 style="margin: 0 0 4px; font-size: 20px; font-weight: 700;">ورود به پنل مدیریت</h1>
+                <p style="margin: 0; font-size: 13px; color: var(--text-muted);">
+                  با نام کاربری و رمز یا کلید مستر وارد شوید.
+                </p>
+              </div>
+
+              <div class="mode-switch">
+                <button type="button" class="mode-btn" :class="{ 'is-active': mode === 'user' }" @click="mode = 'user'; errorMsg = ''">
+                  نام کاربری و رمز
+                </button>
+                <button type="button" class="mode-btn" :class="{ 'is-active': mode === 'master' }" @click="mode = 'master'; errorMsg = ''">
+                  کلید مستر
+                </button>
+              </div>
+
+              <form x-show="mode === 'user'" @submit.prevent="submitLogin()" class="form-grid">
+                <div class="field">
+                  <label for="login-user">نام کاربری</label>
+                  <input id="login-user" class="input mono" type="text" x-model="username" @dblclick="fillSampleCredentials()" required autocomplete="username" placeholder="admin (دابل‌کلیک = نمونه)" />
+                </div>
+                <div class="field">
+                  <label for="login-pass">رمز عبور</label>
+                  <div class="pw-field-wrap">
+                    <input id="login-pass" class="input mono" :type="showPw.loginPass ? 'text' : 'password'" x-model="password" @dblclick="fillSampleCredentials()" required autocomplete="current-password" placeholder="••••••" />
+                    <button type="button" class="pw-toggle-btn" @click="showPw.loginPass = !showPw.loginPass" :aria-label="showPw.loginPass ? 'مخفی کردن رمز عبور' : 'نمایش رمز عبور'" :title="showPw.loginPass ? 'مخفی کردن' : 'نمایش'">
+                      <svg x-show="!showPw.loginPass" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                      <svg x-show="showPw.loginPass" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <template x-if="errorMsg">
+                  <div class="auth-error-box" x-text="errorMsg"></div>
+                </template>
+                <button type="submit" class="btn btn-primary" :disabled="submitting" style="width: 100%; min-height: 40px;">
+                  <span x-text="submitting ? 'در حال ورود...' : 'ورود به پنل'"></span>
+                </button>
+              </form>
+
+              <form x-show="mode === 'master'" @submit.prevent="submitMaster()" class="form-grid">
+                <div class="field">
+                  <label for="login-master">کلید مستر (Master Key)</label>
+                  <div class="pw-field-wrap">
+                    <input id="login-master" class="input mono" :type="showPw.loginMaster ? 'text' : 'password'" x-model="masterKey" required placeholder="sk-lr-master-..." />
+                    <button type="button" class="pw-toggle-btn" @click="showPw.loginMaster = !showPw.loginMaster" :aria-label="showPw.loginMaster ? 'مخفی کردن کلید مستر' : 'نمایش کلید مستر'" :title="showPw.loginMaster ? 'مخفی کردن' : 'نمایش'">
+                      <svg x-show="!showPw.loginMaster" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                      <svg x-show="showPw.loginMaster" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <template x-if="errorMsg">
+                  <div class="auth-error-box" x-text="errorMsg"></div>
+                </template>
+                <button type="submit" class="btn btn-primary" :disabled="submitting" style="width: 100%; min-height: 40px;">
+                  <span x-text="submitting ? 'در حال ورود...' : 'ورود به پنل'"></span>
+                </button>
+              </form>
+            </section>
+          </div>
+        </div>
+      </template>
+
+      <!-- Reset Modal -->
+      <div class="modal-backdrop" x-show="resetModal.open" x-cloak @keydown.escape.window="resetModal.open = false">
+        <div class="modal-panel" style="max-width: 420px;">
+          <h3 style="margin: 0 0 8px; font-size: 17px;">ریست راه‌اندازی اولیه</h3>
+          <p style="margin: 0 0 14px; font-size: 13.5px; color: var(--text-muted); line-height: 1.7;">
+            با تأیید ریست، تمام تنظیمات، سرویس‌دهنده‌ها و حساب‌های فعلی پاک شده و بدون نیاز به رمز عبور به مرحله‌ی اول ویزارد بازمی‌گردید.
+          </p>
+          <form @submit.prevent="confirmReset()" class="form-grid">
+            <template x-if="resetModal.error">
+              <div class="auth-error-box" x-text="resetModal.error"></div>
+            </template>
+            <div style="display: flex; justify-content: flex-end; gap: 10px;">
+              <button type="button" class="btn btn-secondary" @click="resetModal.open = false">انصراف</button>
+              <button type="submit" class="btn btn-danger" :disabled="resetModal.busy">
+                <span x-text="resetModal.busy ? 'در حال ریست...' : 'تأیید ریست'"></span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </main>
+
+    <script>
+      function loginPage() {
+        return {
+          loading: true,
+          needsSetup: false,
+          step: 1,
+          authMethod: 'user',
+          mode: 'user',
+          username: 'admin',
+          password: '',
+          confirmPassword: '',
+          masterKey: '',
+          errorMsg: '',
+          submitting: false,
+          probing: false,
+          probeDone: false,
+          skipProvider: false,
+          showAdvancedParams: false,
+          probeErrorNeedsReauth: false,
+
+          showPw: {
+            setupPass: false,
+            setupPass2: false,
+            wizMaster: false,
+            orKey: false,
+            wizKey: false,
+            loginPass: false,
+            loginMaster: false,
+          },
+
+          presets: [],
+          keySource: 'openrouter',
+          wizProvider: {
+            preset: 'openrouter',
+            name: 'openrouter',
+            baseUrl: 'https://openrouter.ai/api/v1',
+            apiKey: '',
+            authType: 'auto',
+            siteUrl: '',
+            appTitle: '',
+            organization: '',
+            extraHeadersText: '',
+          },
+          recommendedModel: null,
+          allModels: [],
+          allModelsCount: 0,
+          modelSearch: '',
+          onlyFreeFilter: false,
+          selectedAssistantModel: '',
+
+          resetModal: {
+            open: false,
+            error: '',
+            busy: false,
+          },
+
+          async init() {
+            try {
+              const res = await fetch('/api/auth/me');
+              const data = await res.json();
+              if (data.authenticated) {
+                window.location.replace('/');
+                return;
+              }
+              this.needsSetup = Boolean(data.needsSetup);
+              if (Array.isArray(data.presets)) {
+                this.presets = data.presets;
+              }
+            } catch {
+              this.errorMsg = 'خطا در ارتباط با سرور.';
+            } finally {
+              this.loading = false;
+            }
+          },
+
+          openResetModal() {
+            this.resetModal = { open: true, error: '', busy: false };
+          },
+
+          fillSampleCredentials() {
+            this.username = 'admin';
+            this.password = 'LiteRoute2026!';
+            this.confirmPassword = 'LiteRoute2026!';
+            this.errorMsg = '';
+          },
+
+          fillSampleWizardProvider() {
+            this.errorMsg = '';
+            if (this.keySource === 'openrouter') {
+              this.wizProvider.baseUrl = 'https://openrouter.ai/api/v1';
+              if (!this.wizProvider.apiKey) {
+                this.wizProvider.apiKey = 'sk-or-v1-sample-test-key-00000000';
+              }
+            } else {
+              this.wizProvider.preset = 'groq';
+              this.wizProvider.name = 'groq';
+              this.wizProvider.baseUrl = 'https://api.groq.com/openai/v1';
+              if (!this.wizProvider.apiKey) {
+                this.wizProvider.apiKey = 'gsk_sample_valid_test_key_0001';
+              }
+            }
+          },
+
+          fillSampleAssistantModel() {
+            this.selectedAssistantModel = this.recommendedModel?.id || this.allModels[0]?.id || 'nvidia/nemotron-3.5-lightning:free';
+          },
+
+          async confirmReset() {
+            this.resetModal.error = '';
+            this.resetModal.busy = true;
+            try {
+              const res = await fetch('/api/auth/reset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+                body: JSON.stringify({}),
+              });
+              const data = await res.json();
+              if (!res.ok) {
+                this.resetModal.error = data.error?.message || 'ریست ناموفق بود.';
+                return;
+              }
+              this.resetModal.open = false;
+              this.step = 1;
+              this.authMethod = 'user';
+              this.username = 'admin';
+              this.password = '';
+              this.confirmPassword = '';
+              this.masterKey = '';
+              this.errorMsg = '';
+              this.probeDone = false;
+              this.allModels = [];
+              this.recommendedModel = null;
+              this.selectedAssistantModel = '';
+              this.skipProvider = false;
+              await this.init();
+            } catch {
+              this.resetModal.error = 'خطای شبکه در انجام ریست.';
+            } finally {
+              this.resetModal.busy = false;
+            }
+          },
+
+          nextFromStep1() {
+            this.errorMsg = '';
+            if (this.authMethod === 'master') {
+              if (!this.masterKey.trim()) {
+                this.errorMsg = 'لطفاً کلید مستر را وارد کنید.';
+                return;
+              }
+              this.step = 2;
+              return;
+            }
+            if (!/^[a-zA-Z0-9_.-]{3,32}$/.test(this.username.trim())) {
+              this.errorMsg = 'نام کاربری باید بین ۳ تا ۳۲ کاراکتر انگلیسی یا عدد باشد.';
+              return;
+            }
+            if (this.password.length < 6) {
+              this.errorMsg = 'کلمه عبور باید حداقل ۶ کاراکتر باشد.';
+              return;
+            }
+            if (this.password !== this.confirmPassword) {
+              this.errorMsg = 'کلمه عبور و تکرار آن یکسان نیستند.';
+              return;
+            }
+            this.step = 2;
+          },
+
+          selectKeySource(src) {
+            this.keySource = src;
+            this.errorMsg = '';
+            this.probeErrorNeedsReauth = false;
+            this.probeDone = false;
+            this.allModels = [];
+            this.recommendedModel = null;
+            if (src === 'openrouter') {
+              this.wizProvider = {
+                ...this.wizProvider,
+                preset: 'openrouter',
+                name: 'openrouter',
+                baseUrl: 'https://openrouter.ai/api/v1',
+              };
+            } else {
+              const p = this.presets.find((x) => x.id === 'custom') || this.presets[0];
+              if (p) {
+                this.wizProvider = {
+                  ...this.wizProvider,
+                  preset: p.id,
+                  name: p.id === 'custom' ? 'custom-api' : p.id,
+                  baseUrl: p.baseUrl,
+                };
+              }
+            }
+          },
+
+          onWizardPresetChange() {
+            const p = this.presets.find((x) => x.id === this.wizProvider.preset);
+            if (p) {
+              this.wizProvider.baseUrl = p.baseUrl;
+              this.wizProvider.name = p.id === 'custom' ? 'custom-api' : p.id;
+            }
+          },
+
+          buildWizardProviderPayload() {
+            return {
+              preset: this.wizProvider.preset,
+              name: this.wizProvider.name,
+              baseUrl: this.wizProvider.baseUrl,
+              apiKey: this.wizProvider.apiKey,
+              authType: this.wizProvider.authType || 'auto',
+              siteUrl: this.wizProvider.siteUrl || '',
+              appTitle: this.wizProvider.appTitle || '',
+              organization: this.wizProvider.organization || '',
+              extraHeaders: this.wizProvider.extraHeadersText || '',
+            };
+          },
+
+          async probeWizardProvider() {
+            this.errorMsg = '';
+            this.probeErrorNeedsReauth = false;
+            this.probing = true;
+            this.probeDone = false;
+            try {
+              const res = await fetch('/api/auth/setup-probe', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+                body: JSON.stringify(this.buildWizardProviderPayload()),
+              });
+              const data = await res.json();
+              if (!res.ok || !data.ok) {
+                this.errorMsg = data.error?.message || 'بررسی کلید و دریافت مدل‌ها ناموفق بود.';
+                this.probeErrorNeedsReauth = Boolean(data.error?.needsReauth);
+                return;
+              }
+              this.probeDone = true;
+              this.recommendedModel = data.recommendedModel;
+              this.allModelsCount = data.allModelsCount || 0;
+              const free = data.freeModels || [];
+              const freeIds = new Set(free.map((m) => m.id));
+              const rest = (data.allModels || []).filter((m) => !freeIds.has(m.id));
+              this.allModels = [...free, ...rest];
+              this.onlyFreeFilter = free.length > 0;
+              this.selectedAssistantModel = this.recommendedModel?.id || this.allModels[0]?.id || '';
+            } catch {
+              this.errorMsg = 'خطا در اتصال به سرویس‌دهنده.';
+            } finally {
+              this.probing = false;
+            }
+          },
+
+          filteredWizardModels() {
+            const q = this.modelSearch.trim().toLowerCase();
+            return this.allModels.filter((m) => {
+              if (this.onlyFreeFilter && !m.isFree) return false;
+              if (q && !String(m.id).toLowerCase().includes(q) && !String(m.name || '').toLowerCase().includes(q)) return false;
+              return true;
+            });
+          },
+
+          formatContext(ctx) {
+            if (!ctx) return 'ctx نامشخص';
+            if (ctx >= 1000) return `${Math.round(ctx / 1000)}K ctx`;
+            return `${ctx} ctx`;
+          },
+
+          formatModelPrice(m) {
+            if (m.isFree) return '$0 / 1M';
+            if (!m.pricingKnown) return 'قیمت نامشخص';
+            const p1m = ((Number(m.promptCostPerToken) || 0) * 1000000).toFixed(2);
+            const c1m = ((Number(m.completionCostPerToken) || 0) * 1000000).toFixed(2);
+            return `$${p1m} / $${c1m} per 1M`;
+          },
+
+          skipProviderStep() {
+            this.errorMsg = '';
+            this.skipProvider = true;
+            this.step = 3;
+          },
+
+          nextFromStep2() {
+            this.errorMsg = '';
+            if (!this.wizProvider.apiKey.trim() && this.wizProvider.preset !== 'ollama' && this.wizProvider.preset !== 'lmstudio' && this.wizProvider.preset !== 'vllm') {
+              this.errorMsg = 'لطفاً کلید API را وارد کنید یا دکمه «رد شدن» را بزنید.';
+              return;
+            }
+            this.skipProvider = false;
+            this.step = 3;
+          },
+
+          async submitSetup() {
+            this.errorMsg = '';
+            this.submitting = true;
+            try {
+              const payload =
+                this.authMethod === 'master'
+                  ? { masterKey: this.masterKey.trim() }
+                  : { username: this.username.trim(), password: this.password };
+
+              if (!this.skipProvider) {
+                payload.provider = this.buildWizardProviderPayload();
+                if (this.selectedAssistantModel) {
+                  payload.assistantModel = this.selectedAssistantModel;
+                }
+              }
+              const res = await fetch('/api/auth/setup', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+                body: JSON.stringify(payload),
+              });
+              const data = await res.json();
+              if (!res.ok) {
+                this.errorMsg = data.error?.message || 'خطا در تکمیل راه‌اندازی.';
+                return;
+              }
+              if (data.testReport) {
+                try {
+                  sessionStorage.setItem('lr_initial_test_report', JSON.stringify(data.testReport));
+                } catch {}
+              }
+              window.location.replace('/');
+            } catch {
+              this.errorMsg = 'خطای شبکه هنگام تکمیل راه‌اندازی.';
+            } finally {
+              this.submitting = false;
+            }
+          },
+
+          async submitLogin() {
+            this.errorMsg = '';
+            this.submitting = true;
+            try {
+              const res = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+                body: JSON.stringify({ username: this.username, password: this.password }),
+              });
+              const data = await res.json();
+              if (!res.ok) {
+                this.errorMsg = data.error?.message || 'ورود ناموفق بود.';
+                return;
+              }
+              window.location.replace('/');
+            } catch {
+              this.errorMsg = 'خطای شبکه هنگام ورود.';
+            } finally {
+              this.submitting = false;
+            }
+          },
+
+          async submitMaster() {
+            this.errorMsg = '';
+            this.submitting = true;
+            try {
+              const res = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+                body: JSON.stringify({ masterKey: this.masterKey }),
+              });
+              const data = await res.json();
+              if (!res.ok) {
+                this.errorMsg = data.error?.message || 'کلید مستر معتبر نیست.';
+                return;
+              }
+              window.location.replace('/');
+            } catch {
+              this.errorMsg = 'خطای شبکه هنگام ورود.';
+            } finally {
+              this.submitting = false;
+            }
+          },
+        };
+      }
+    </script>
+    <script defer src="/vendor/alpine.js"></script>
+  </body>
+</html>
