@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createLiteRouteApp } from '../server.js';
 import { createMockProviderServer } from '../lib/mock.js';
 import { pickRecommendedFreeModel } from '../lib/providers.js';
+import { normalizeUpstreamProxyUrl, resolveUpstreamProxyUrl } from '../lib/upstream.js';
 
 function createTempEnv() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'literoute-test-'));
@@ -1933,6 +1934,159 @@ const stream = await openrouter.chat.send({
       await orMock.stop();
       fs.rmSync(env15.dir, { recursive: true, force: true });
     }
+  });
+
+  await t.test('16. Upstream Proxy: URL normalization, resolver semantics, settings persistence, per-provider override & UI wiring', async () => {
+    // --- Unit: normalizeUpstreamProxyUrl ---
+    assert.equal(normalizeUpstreamProxyUrl(''), '');
+    assert.equal(normalizeUpstreamProxyUrl('  http://127.0.0.1:7890 '), 'http://127.0.0.1:7890');
+    assert.equal(normalizeUpstreamProxyUrl('http://user:pass@10.0.0.5:8080'), 'http://user:pass@10.0.0.5:8080');
+    assert.throws(() => normalizeUpstreamProxyUrl('socks5://127.0.0.1:1080'), /http یا https/);
+    assert.throws(() => normalizeUpstreamProxyUrl('not a url'), /نامعتبر/);
+
+    // --- Unit: resolveUpstreamProxyUrl semantics ---
+    const globalOn = { upstreamProxy: { enabled: true, url: 'http://proxy-global:3128' } };
+    assert.equal(resolveUpstreamProxyUrl({}, globalOn), 'http://proxy-global:3128');
+    assert.equal(resolveUpstreamProxyUrl({}, { upstreamProxy: { enabled: false, url: 'http://proxy-global:3128' } }), '');
+    assert.equal(resolveUpstreamProxyUrl({}, {}), '');
+    assert.equal(resolveUpstreamProxyUrl({ proxyMode: 'direct' }, globalOn), '', 'direct bypasses global proxy');
+    assert.equal(resolveUpstreamProxyUrl({ proxyMode: 'custom', proxyUrl: 'http://per-provider:9' }, globalOn), 'http://per-provider:9');
+    assert.equal(resolveUpstreamProxyUrl({ proxyMode: 'custom', proxyUrl: 'http://per-provider:9' }, {}), 'http://per-provider:9');
+    assert.throws(() => resolveUpstreamProxyUrl({ proxyMode: 'custom', proxyUrl: '' }, globalOn), /خالی است/);
+
+    // --- sanitizeProviderForApi masks proxy credentials ---
+    const { sanitizeProviderForApi } = await import('../lib/providers.js');
+    const sanitized = sanitizeProviderForApi({ proxyMode: 'custom', proxyUrl: 'http://alice:s3cret@10.0.0.9:8118', name: 'x', baseUrl: 'http://x/v1' });
+    assert.equal(sanitized.proxyMode, 'custom');
+    assert.ok(sanitized.proxyUrl.includes('••••'), 'proxy password must be masked');
+    assert.ok(!sanitized.proxyUrl.includes('s3cret'), 'raw proxy password must never leak');
+    const sanitizedNoAuth = sanitizeProviderForApi({ proxyMode: 'inherit', proxyUrl: '' });
+    assert.equal(sanitizedNoAuth.proxyMode, 'inherit');
+    assert.equal(sanitizedNoAuth.proxyUrl, '');
+
+    // --- Settings API: enable global proxy pointing to a dead port ---
+    const deadProxy = 'http://127.0.0.1:1';
+    const setOn = await fetch(`${lr.baseUrl}/api/settings`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ upstreamProxy: { enabled: true, url: deadProxy } }),
+    });
+    assert.equal(setOn.status, 200);
+    const stateOn = await (await fetch(`${lr.baseUrl}/api/state`, { headers: adminHeaders })).json();
+    assert.equal(stateOn.settings.upstreamProxy.enabled, true);
+    assert.equal(stateOn.settings.upstreamProxy.url, deadProxy);
+    assert.equal(stateOn.defaultSettings.upstreamProxy.enabled, false);
+
+    // Enabled without URL is rejected
+    const setBad = await fetch(`${lr.baseUrl}/api/settings`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ upstreamProxy: { enabled: true, url: '' } }),
+    });
+    assert.equal(setBad.status, 400);
+
+    // --- Provider discovery must be routed through the (dead) proxy → fails ---
+    const addRes = await fetch(`${lr.baseUrl}/api/providers`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ name: 'proxied', preset: 'custom', baseUrl: m1.baseUrl, apiKey: 'sk-proxy-test-1' }),
+    });
+    assert.equal(addRes.status, 201);
+    const added = await addRes.json();
+    assert.equal(added.probeOk, false, 'discovery must fail while global proxy is a dead port');
+    const provId = added.provider.id;
+
+    // --- Per-provider override: direct bypasses global proxy → succeeds ---
+    const patchDirect = await fetch(`${lr.baseUrl}/api/providers/${provId}`, {
+      method: 'PATCH',
+      headers: adminHeaders,
+      body: JSON.stringify({ proxyMode: 'direct', retest: true }),
+    });
+    assert.equal(patchDirect.status, 200);
+    const directData = await patchDirect.json();
+    assert.equal(directData.ok, true, 'proxyMode=direct must bypass the global proxy');
+
+    // --- Per-provider custom proxy (dead) → fails even though URL differs ---
+    const patchCustom = await fetch(`${lr.baseUrl}/api/providers/${provId}`, {
+      method: 'PATCH',
+      headers: adminHeaders,
+      body: JSON.stringify({ proxyMode: 'custom', proxyUrl: 'http://127.0.0.1:2', retest: true }),
+    });
+    assert.equal(patchCustom.status, 200);
+    assert.equal((await patchCustom.json()).ok, false, 'custom dead proxy must fail');
+
+    // --- Invalid inputs rejected ---
+    const patchBogus = await fetch(`${lr.baseUrl}/api/providers/${provId}`, {
+      method: 'PATCH',
+      headers: adminHeaders,
+      body: JSON.stringify({ proxyMode: 'bogus' }),
+    });
+    assert.equal(patchBogus.status, 400);
+    const patchSocks = await fetch(`${lr.baseUrl}/api/providers/${provId}`, {
+      method: 'PATCH',
+      headers: adminHeaders,
+      body: JSON.stringify({ proxyMode: 'custom', proxyUrl: 'socks5://127.0.0.1:1080' }),
+    });
+    assert.equal(patchSocks.status, 400);
+
+    // --- Restore: inherit + global proxy disabled → succeeds again ---
+    const offRes = await fetch(`${lr.baseUrl}/api/settings`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ upstreamProxy: { enabled: false, url: '' } }),
+    });
+    assert.equal(offRes.status, 200);
+    const patchInherit = await fetch(`${lr.baseUrl}/api/providers/${provId}`, {
+      method: 'PATCH',
+      headers: adminHeaders,
+      body: JSON.stringify({ proxyMode: 'inherit', retest: true }),
+    });
+    assert.equal(patchInherit.status, 200);
+    const inheritData = await patchInherit.json();
+    assert.equal(inheritData.ok, true);
+    assert.ok(inheritData.provider.models.length >= 4);
+
+    // --- Wizard probe validates proxy input and routes the probe through it (fresh pre-setup instance) ---
+    const env16 = createTempEnv();
+    const lr16 = await startHttp(env16.app);
+    try {
+      const badProbe = await fetch(`${lr16.baseUrl}/api/auth/setup-probe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+        body: JSON.stringify({ preset: 'custom', name: 'p2', baseUrl: m1.baseUrl, apiKey: 'sk-x', upstreamProxy: { enabled: true, url: 'garbage' } }),
+      });
+      assert.equal(badProbe.status, 400);
+      assert.ok((await badProbe.json()).error.message.includes('نامعتبر'));
+
+      const deadProbe = await fetch(`${lr16.baseUrl}/api/auth/setup-probe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+        body: JSON.stringify({ preset: 'custom', name: 'p3', baseUrl: m1.baseUrl, apiKey: 'sk-y', upstreamProxy: { enabled: true, url: deadProxy } }),
+      });
+      assert.equal(deadProbe.status, 400);
+      const deadData = await deadProbe.json();
+      assert.equal(deadData.ok, false);
+      assert.ok(/پروکسی|اتصال|network/i.test(`${deadData.error?.code} ${deadData.error?.message}`), 'probe must fail through the dead proxy');
+
+      const goodProbe = await fetch(`${lr16.baseUrl}/api/auth/setup-probe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+        body: JSON.stringify({ preset: 'custom', name: 'p3', baseUrl: m1.baseUrl, apiKey: 'sk-y' }),
+      });
+      assert.equal(goodProbe.status, 200);
+      assert.equal((await goodProbe.json()).ok, true);
+    } finally {
+      await lr16.close();
+      fs.rmSync(env16.dir, { recursive: true, force: true });
+    }
+
+    // --- Static UI wiring ---
+    const indexHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'index.html'), 'utf8');
+    const loginHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'login.html'), 'utf8');
+    const appJs = fs.readFileSync(path.join(process.cwd(), 'public', 'app.js'), 'utf8');
+    assert.ok(indexHtml.includes('upstreamProxy.enabled') && indexHtml.includes('set-upstream-proxy'));
+    assert.ok(loginHtml.includes('wiz-upstream-proxy') && loginHtml.includes('buildWizardUpstreamProxy'));
+    assert.ok(appJs.includes('upstreamProxy') && appJs.includes('proxyMode'));
   });
 });
 

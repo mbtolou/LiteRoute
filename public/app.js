@@ -60,6 +60,8 @@ function liteRouteApp() {
       organization: '',
       extraHeadersText: '',
       defaultParamsText: '',
+      proxyMode: 'inherit',
+      proxyUrl: '',
     },
     editProviderModal: {
       open: false,
@@ -78,6 +80,8 @@ function liteRouteApp() {
       organization: '',
       extraHeadersText: '',
       defaultParamsText: '',
+      proxyMode: 'inherit',
+      proxyUrl: '',
       providerStrategy: { type: 'ordered', rotateOn429: true, rotateOnAuthError: true },
       hostRouting: { mode: 'auto', hostsText: '', ignoreText: '', sort: 'default', allowFallbacks: true },
       apiPool: [],
@@ -312,6 +316,10 @@ function liteRouteApp() {
         retryAssistant: true,
         retryBeforeFallback: true,
       },
+      upstreamProxy: {
+        enabled: false,
+        url: '',
+      },
     },
 
     settingsForm: {
@@ -336,6 +344,10 @@ function liteRouteApp() {
         retryOnStreamError: true,
         retryAssistant: true,
         retryBeforeFallback: true,
+      },
+      upstreamProxy: {
+        enabled: false,
+        url: '',
       },
     },
 
@@ -468,6 +480,10 @@ function liteRouteApp() {
               ...this.defaultSettings.retryPolicy,
               ...(data.defaultSettings.retryPolicy || {}),
             },
+            upstreamProxy: {
+              enabled: Boolean(data.defaultSettings.upstreamProxy?.enabled),
+              url: data.defaultSettings.upstreamProxy?.url || '',
+            },
           };
         }
 
@@ -481,6 +497,10 @@ function liteRouteApp() {
             retryPolicy: {
               ...this.defaultSettings.retryPolicy,
               ...(data.settings.retryPolicy || {}),
+            },
+            upstreamProxy: {
+              enabled: Boolean(data.settings.upstreamProxy?.enabled),
+              url: data.settings.upstreamProxy?.url || '',
             },
           };
           if (this.settingsJsonOpen) {
@@ -884,6 +904,8 @@ function liteRouteApp() {
             organization: this.providerForm.organization || '',
             extraHeaders: this.providerForm.extraHeadersText || '',
             defaultParams: this.providerForm.defaultParamsText || '',
+            proxyMode: this.providerForm.proxyMode || 'inherit',
+            proxyUrl: this.providerForm.proxyUrl || '',
           }),
         });
         this.providerForm.apiKey = '';
@@ -1025,6 +1047,8 @@ function liteRouteApp() {
         organization: prov.organization || '',
         extraHeadersText: hdrLines,
         defaultParamsText: paramsStr,
+        proxyMode: prov.proxyMode || 'inherit',
+        proxyUrl: prov.proxyUrl || '',
         providerStrategy: {
           type: ps.type || 'ordered',
           rotateOn429: ps.rotateOn429 !== false,
@@ -1089,6 +1113,8 @@ function liteRouteApp() {
           appTitle: this.editProviderModal.appTitle,
           organization: this.editProviderModal.organization,
           defaultParams: this.editProviderModal.defaultParamsText || '{}',
+          proxyMode: this.editProviderModal.proxyMode || 'inherit',
+          proxyUrl: this.editProviderModal.proxyUrl || '',
           providerStrategy: this.editProviderModal.providerStrategy,
           hostRouting: {
             mode: this.editProviderModal.hostRouting.mode || 'auto',
@@ -2778,6 +2804,22 @@ function liteRouteApp() {
           desc: 'درصد مصرف بودجه کلید مجازی که در آن هشدار سیستم ثبت می‌شود.',
           tags: 'budget alert percent بودجه هشدار',
         },
+        'upstreamProxy.enabled': {
+          cat: 'proxy',
+          path: 'upstreamProxy.enabled',
+          type: 'boolean',
+          title: 'پروکسی خروجی برای درخواست‌های upstream (فعال‌سازی)',
+          desc: 'همهٔ درخواست‌های خروجی به سرویس‌دهنده‌ها (تست کلید، دریافت مدل‌ها، چت و دستیار) از طریق پروکسی HTTP/HTTPS عبور می‌کند؛ مناسب وقتی دسترسی مستقیم به OpenRouter یا Anthropic وجود ندارد (خطای ۴۰۳/فیلترینگ).',
+          tags: 'upstream proxy http https فیلترشکن تحریم پروکسی عبور شبکه',
+        },
+        'upstreamProxy.url': {
+          cat: 'proxy',
+          path: 'upstreamProxy.url',
+          type: 'string',
+          title: 'آدرس پروکسی خروجی (http://host:port)',
+          desc: 'نمونه: http://127.0.0.1:7890 یا با احراز هویت http://user:pass@host:port. هر provider می‌تواند با گزینهٔ proxyMode این مقدار را بازنویسی (custom) یا دور بزند (direct).',
+          tags: 'upstream proxy url آدرس پروکسی پورت احراز',
+        },
         'rbac.usersManagement': {
           cat: 'users',
           path: null,
@@ -2868,6 +2910,10 @@ function liteRouteApp() {
         cooldownSeconds: Number(this.defaultSettings.cooldownSeconds) || 60,
         defaultBudgetAlertPct: Number(this.defaultSettings.defaultBudgetAlertPct) || 80,
         retryPolicy: { ...this.defaultSettings.retryPolicy },
+        upstreamProxy: {
+          enabled: Boolean(this.defaultSettings.upstreamProxy?.enabled),
+          url: this.defaultSettings.upstreamProxy?.url || '',
+        },
       };
       if (this.settingsJsonOpen) {
         this.settingsJsonText = JSON.stringify(this.buildSettingsPayload(), null, 2);
@@ -2901,6 +2947,10 @@ function liteRouteApp() {
           retryOnStreamError: Boolean(rp.retryOnStreamError),
           retryAssistant: Boolean(rp.retryAssistant),
           retryBeforeFallback: Boolean(rp.retryBeforeFallback),
+        },
+        upstreamProxy: {
+          enabled: Boolean(this.settingsForm.upstreamProxy?.enabled),
+          url: String(this.settingsForm.upstreamProxy?.url || '').trim(),
         },
       };
     },

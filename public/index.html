@@ -915,6 +915,20 @@
                       <textarea id="prov-params" class="textarea mono" rows="2" x-model="providerForm.defaultParamsText" placeholder='{"temperature": 0.7}' :disabled="!isAdmin"></textarea>
                     </div>
                   </div>
+                  <div class="form-row-2">
+                    <div class="field">
+                      <label for="prov-proxy-mode">پروکسی خروجی (Upstream Proxy)</label>
+                      <select id="prov-proxy-mode" class="select mono" x-model="providerForm.proxyMode" :disabled="!isAdmin">
+                        <option value="inherit">تنظیمات سراسری (پیش‌فرض)</option>
+                        <option value="direct">اتصال مستقیم (بدون پروکسی)</option>
+                        <option value="custom">پروکسی سفارشی</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="prov-proxy-url">آدرس پروکسی سفارشی</label>
+                      <input id="prov-proxy-url" class="input mono" type="text" x-model="providerForm.proxyUrl" placeholder="http://127.0.0.1:7890" :disabled="!isAdmin || providerForm.proxyMode !== 'custom'" />
+                    </div>
+                  </div>
                 </div>
 
                 <div style="display: flex; justify-content: flex-end; gap: 10px;">
@@ -2533,6 +2547,46 @@
                   </div>
                 </div>
 
+                <!-- upstreamProxy.enabled -->
+                <div class="vsc-setting-item" x-show="settingsMatches('upstreamProxy.enabled')" :class="{ 'is-modified': isSettingModified('upstreamProxy.enabled') }">
+                  <div class="vsc-setting-meta">
+                    <div class="vsc-setting-head">
+                      <span class="vsc-setting-key">upstreamProxy.enabled</span>
+                      <span class="vsc-setting-title" x-text="settingsSchemaMap()['upstreamProxy.enabled'].title"></span>
+                    </div>
+                    <p class="vsc-setting-desc" x-text="settingsSchemaMap()['upstreamProxy.enabled'].desc"></p>
+                    <div class="vsc-setting-default">
+                      <span>پیش‌فرض: <span class="mono">false</span></span>
+                      <button type="button" class="vsc-reset-btn" x-show="isSettingModified('upstreamProxy.enabled')" @click="resetSingleSetting('upstreamProxy.enabled')" :disabled="!isAdmin">بازگردانی</button>
+                    </div>
+                  </div>
+                  <div class="vsc-setting-control">
+                    <label class="vsc-switch">
+                      <input type="checkbox" x-model="settingsForm.upstreamProxy.enabled" :disabled="!isAdmin" />
+                      <span class="vsc-switch-track"><span class="vsc-switch-thumb"></span></span>
+                      <span class="mono" style="font-size: 12px;" x-text="settingsForm.upstreamProxy.enabled ? 'فعال' : 'غیرفعال'"></span>
+                    </label>
+                  </div>
+                </div>
+
+                <!-- upstreamProxy.url -->
+                <div class="vsc-setting-item" x-show="settingsMatches('upstreamProxy.url')" :class="{ 'is-modified': isSettingModified('upstreamProxy.url') }">
+                  <div class="vsc-setting-meta">
+                    <div class="vsc-setting-head">
+                      <span class="vsc-setting-key">upstreamProxy.url</span>
+                      <label for="set-upstream-proxy" class="vsc-setting-title" style="margin: 0;" x-text="settingsSchemaMap()['upstreamProxy.url'].title"></label>
+                    </div>
+                    <p class="vsc-setting-desc" x-text="settingsSchemaMap()['upstreamProxy.url'].desc"></p>
+                    <div class="vsc-setting-default">
+                      <span>پیش‌فرض: <span class="mono">(خالی)</span></span>
+                      <button type="button" class="vsc-reset-btn" x-show="isSettingModified('upstreamProxy.url')" @click="resetSingleSetting('upstreamProxy.url')" :disabled="!isAdmin">بازگردانی</button>
+                    </div>
+                  </div>
+                  <div class="vsc-setting-control">
+                    <input id="set-upstream-proxy" class="input mono" type="text" x-model="settingsForm.upstreamProxy.url" placeholder="http://127.0.0.1:7890" :disabled="!isAdmin" />
+                  </div>
+                </div>
+
                 <!-- SECTION 5: USERS & RBAC -->
                 <template x-if="settingsMatches('rbac.usersManagement')">
                   <div class="vsc-section-banner">
@@ -2722,6 +2776,21 @@
               <div class="field">
                 <label for="edit-prov-params">پارامترهای پیش‌فرض درخواست (JSON)</label>
                 <textarea id="edit-prov-params" class="textarea mono" rows="2" x-model="editProviderModal.defaultParamsText" placeholder='{"temperature": 0.7}'></textarea>
+              </div>
+            </div>
+
+            <div class="form-row-2">
+              <div class="field">
+                <label for="edit-prov-proxy-mode">پروکسی خروجی (Upstream Proxy)</label>
+                <select id="edit-prov-proxy-mode" class="select mono" x-model="editProviderModal.proxyMode">
+                  <option value="inherit">تنظیمات سراسری (پیش‌فرض)</option>
+                  <option value="direct">اتصال مستقیم (بدون پروکسی)</option>
+                  <option value="custom">پروکسی سفارشی</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="edit-prov-proxy-url">آدرس پروکسی سفارشی</label>
+                <input id="edit-prov-proxy-url" class="input mono" type="text" x-model="editProviderModal.proxyUrl" placeholder="http://127.0.0.1:7890" :disabled="editProviderModal.proxyMode !== 'custom'" />
               </div>
             </div>
           </div>

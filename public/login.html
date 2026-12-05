@@ -561,6 +561,12 @@
                     </div>
                   </div>
 
+                  <div class="field">
+                    <label for="wiz-upstream-proxy">پروکسی خروجی (اختیاری — برای دسترسی به سرویس‌های فیلترشده مثل OpenRouter)</label>
+                    <input id="wiz-upstream-proxy" class="input mono" type="text" x-model="wizProxyUrl" placeholder="http://127.0.0.1:7890" />
+                    <p style="margin: 4px 0 0; font-size: 11.5px; color: var(--text-muted);">در صورت ورود، همهٔ درخواست‌های LiteRoute به سرویس‌دهنده‌ها از این پروکسی HTTP/HTTPS عبور می‌کند و به‌عنوان تنظیم سراسری ذخیره می‌شود.</p>
+                  </div>
+
                   <button type="button" class="btn btn-primary" style="min-height: 40px;" @click="probeWizardProvider()" :disabled="probing || !wizProvider.baseUrl">
                     <span x-text="probing ? 'در حال کوئری مدل‌ها...' : 'دریافت لیست مدل‌ها از API'"></span>
                   </button>
@@ -570,7 +576,7 @@
                       <div x-text="errorMsg"></div>
                       <template x-if="probeErrorNeedsReauth">
                         <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
-                          <span style="font-size: 12px; color: var(--text-muted);">کلید معتبر جدیدی وارد کنید یا نوع Auth/هدرها را بررسی نمایید.</span>
+                          <span style="font-size: 12px; color: var(--text-muted);">کلید معتبر جدیدی وارد کنید یا نوع Auth/هدرها را بررسی نمایید. اگر دسترسی مستقیم وجود ندارد (خطای ۴۰۳/Timeout)، آدرس پروکسی خروجی را در فیلد «پروکسی خروجی» وارد کرده و دوباره تلاش کنید.</span>
                           <button type="button" class="btn btn-secondary btn-sm" @click="showAdvancedParams = true">تنظیم پارامترهای اتصال</button>
                         </div>
                       </template>
@@ -839,6 +845,7 @@
             organization: '',
             extraHeadersText: '',
           },
+          wizProxyUrl: '',
           recommendedModel: null,
           allModels: [],
           allModelsCount: 0,
@@ -998,6 +1005,11 @@
             }
           },
 
+          buildWizardUpstreamProxy() {
+            const url = String(this.wizProxyUrl || '').trim();
+            return { enabled: Boolean(url), url };
+          },
+
           buildWizardProviderPayload() {
             return {
               preset: this.wizProvider.preset,
@@ -1021,7 +1033,7 @@
               const res = await fetch('/api/auth/setup-probe', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
-                body: JSON.stringify(this.buildWizardProviderPayload()),
+                body: JSON.stringify({ ...this.buildWizardProviderPayload(), upstreamProxy: this.buildWizardUpstreamProxy() }),
               });
               const data = await res.json();
               if (!res.ok || !data.ok) {
@@ -1093,6 +1105,7 @@
                   ? { masterKey: this.masterKey.trim() }
                   : { username: this.username.trim(), password: this.password };
 
+              payload.upstreamProxy = this.buildWizardUpstreamProxy();
               if (!this.skipProvider) {
                 payload.provider = this.buildWizardProviderPayload();
                 if (this.selectedAssistantModel) {
