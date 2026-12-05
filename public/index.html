@@ -33,7 +33,7 @@
               <button type="button" class="sidebar-btn" :class="{ 'is-active': activeTab === 'assistant' }" @click="switchTab('assistant')">
                 <span class="sidebar-btn-main">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-                  <span>چت و ساخت Agent</span>
+                  <span>فرمان‌ها</span>
                 </span>
                 <span class="sidebar-count num" x-text="aiTraces.length"></span>
               </button>
@@ -529,7 +529,160 @@
 
         <!-- TAB 1: FULL-PAGE SIMPLIFIED CHAT + SESSIONS & STARTERS -->
         <section x-show="!loading && !loadError && activeTab === 'assistant'" x-cloak class="tab-pane">
-          <div class="chat-workspace">
+          <!-- Mode switch: commands wizard (default) vs smart chat -->
+          <div class="card" style="margin-bottom: 14px; display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 14px;">
+            <div style="display: flex; gap: 6px; align-items: center;">
+              <button type="button" class="btn btn-sm" :class="assistantMode === 'commands' ? 'btn-primary' : 'btn-secondary'" @click="setAssistantMode('commands')">فرمان‌ها</button>
+              <button type="button" class="btn btn-sm" :class="assistantMode === 'chat' ? 'btn-primary' : 'btn-secondary'" @click="setAssistantMode('chat')">گفتگوی هوشمند</button>
+            </div>
+            <span class="meta-line">تشخیص خودکار فرمان از متن آزاد: سرویس‌دهنده، مدل منتخب، استراتژی و پروکسی خروجی</span>
+          </div>
+
+          <!-- COMMAND WIZARD -->
+          <div x-show="assistantMode === 'commands'" x-cloak>
+            <!-- Step 1: free-text request -->
+            <div class="card" x-show="cmd.step === 'input'" style="margin-bottom: 14px;">
+              <h2 style="margin: 0 0 6px; font-size: 17px;">چه کاری انجام بدهم؟</h2>
+              <p style="margin: 0 0 12px; font-size: 13px; color: var(--text-muted);">
+                درخواستتان را همان‌طور که راحت هستید بنویسید. نوع فرمان (سرویس‌دهنده، مدل، استراتژی، پروکسی) خودکار تشخیص داده می‌شود؛ در قدم بعدی یک صفحهٔ شناسنامه‌دار نشان داده می‌شود و اگر اطلاعاتی کم باشد، همان‌جا از شما پرسیده می‌شود.
+              </p>
+              <textarea
+                class="input mono"
+                style="width: 100%; min-height: 76px; resize: vertical;"
+                x-model="cmd.text"
+                placeholder="مثلاً: مدل z-ai/glm-5.3-flash رو از openrouter ثبت کن"
+                @keydown.meta.enter="runCommandParse()"
+                @keydown.ctrl.enter="runCommandParse()"
+              ></textarea>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 12px;">
+                <template x-for="(s, i) in cmdSamples" :key="i">
+                  <button type="button" class="tag-chip" style="cursor: pointer; background: transparent;" @click="cmdUseSample(s)" x-text="s"></button>
+                </template>
+              </div>
+              <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                <button type="button" class="btn btn-primary" :disabled="cmd.busy || !cmd.text.trim()" @click="runCommandParse()">
+                  <span x-text="cmd.busy ? 'در حال تحلیل...' : 'تحلیل درخواست'"></span>
+                </button>
+                <span class="meta-line" x-show="!isAdmin">فقط مدیر می‌تواند فرمان اجرا کند</span>
+              </div>
+            </div>
+
+            <!-- Step 2: identity-bearing overview + missing-field collection -->
+            <div class="card" x-show="cmd.step === 'overview'" style="margin-bottom: 14px;">
+              <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 12px;">
+                <div style="display: flex; align-items: center; gap: 10px; min-width: 0;">
+                  <span style="font-size: 26px;" x-text="cmd.parsed?.icon"></span>
+                  <div style="min-width: 0;">
+                    <strong style="font-size: 15.5px;" x-text="cmd.parsed?.title"></strong>
+                    <div class="meta-line" style="margin-top: 2px;">
+                      <span x-text="cmd.parsed?.identity?.label"></span>:
+                      <strong class="mono" style="color: var(--accent-2); word-break: break-all;" x-text="cmd.parsed?.identity?.value"></strong>
+                    </div>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" @click="cmdReset()">درخواست جدید</button>
+              </div>
+
+              <p style="margin: 0 0 12px; font-size: 13px; color: var(--text-muted);" x-text="cmd.parsed?.summary"></p>
+              <p x-show="cmd.parsed?.hint" class="status-text status-warn" style="margin: 0 0 12px;" x-text="cmd.parsed?.hint"></p>
+
+              <div class="form-grid">
+                <template x-for="f in cmdVisibleFields()" :key="f.key">
+                  <div>
+                    <label style="display: block; font-size: 12.5px; margin-bottom: 4px; color: var(--text);">
+                      <span x-text="f.label"></span>
+                      <span x-show="f.required" style="color: var(--warn, #d97706);">*</span>
+                    </label>
+                    <template x-if="f.type === 'bool'">
+                      <label style="display: flex; align-items: center; gap: 8px; font-size: 13px;">
+                        <input type="checkbox" x-model="cmd.form[f.key]" />
+                        <span x-text="cmd.form[f.key] ? 'فعال' : 'غیرفعال'"></span>
+                      </label>
+                    </template>
+                    <template x-if="f.type === 'select'">
+                      <select class="select" style="width: 100%;" x-model="cmd.form[f.key]" @change="f.key === 'preset' && onCmdPresetChange()">
+                        <template x-for="o in f.options" :key="o.value">
+                          <option :value="o.value" x-text="o.label"></option>
+                        </template>
+                      </select>
+                    </template>
+                    <template x-if="f.type === 'multiselect'">
+                      <select class="select mono" multiple style="width: 100%; min-height: 84px;" x-model="cmd.form[f.key]">
+                        <template x-for="o in f.options" :key="o.value">
+                          <option :value="o.value" x-text="o.label"></option>
+                        </template>
+                      </select>
+                    </template>
+                    <template x-if="f.type === 'password'">
+                      <input class="input mono" :type="showSecrets.cmdKey ? 'text' : 'password'" style="width: 100%;" x-model="cmd.form[f.key]" :placeholder="f.placeholder || ''" />
+                    </template>
+                    <template x-if="f.type !== 'bool' && f.type !== 'select' && f.type !== 'multiselect' && f.type !== 'password'">
+                      <input class="input" :class="{ 'mono': f.key === 'modelId' || f.key === 'baseUrl' || f.key === 'url' }" :type="f.type === 'number' ? 'number' : 'text'" style="width: 100%;" x-model="cmd.form[f.key]" :placeholder="f.placeholder || ''" />
+                    </template>
+                    <div class="meta-line" style="font-size: 11px; margin-top: 3px;" x-show="f.hint" x-text="f.hint"></div>
+                  </div>
+                </template>
+              </div>
+
+              <template x-if="cmdAdvancedFields().length > 0">
+                <div style="margin-top: 12px;">
+                  <button type="button" class="btn btn-secondary btn-sm" @click="cmd.showAdvanced = !cmd.showAdvanced">
+                    <span x-text="cmd.showAdvanced ? 'بستن پارامترهای انحصاری −' : 'پارامترهای انحصاری این فرمان + (هدرها، قیمت، سقف‌ها، پروکسی اختصاصی)'"></span>
+                  </button>
+                  <div class="form-grid" x-show="cmd.showAdvanced" style="margin-top: 10px;">
+                    <template x-for="f in cmdAdvancedFields()" :key="f.key">
+                      <div>
+                        <label style="display: block; font-size: 12.5px; margin-bottom: 4px; color: var(--text);" x-text="f.label"></label>
+                        <template x-if="f.type === 'bool'">
+                          <label style="display: flex; align-items: center; gap: 8px; font-size: 13px;">
+                            <input type="checkbox" x-model="cmd.form[f.key]" />
+                            <span x-text="cmd.form[f.key] ? 'فعال' : 'غیرفعال'"></span>
+                          </label>
+                        </template>
+                        <template x-if="f.type === 'select'">
+                          <select class="select" style="width: 100%;" x-model="cmd.form[f.key]">
+                            <template x-for="o in f.options" :key="o.value">
+                              <option :value="o.value" x-text="o.label"></option>
+                            </template>
+                          </select>
+                        </template>
+                        <template x-if="f.type !== 'bool' && f.type !== 'select'">
+                          <input class="input" :type="f.type === 'number' ? 'number' : 'text'" style="width: 100%;" x-model="cmd.form[f.key]" :placeholder="f.placeholder || ''" />
+                        </template>
+                        <div class="meta-line" style="font-size: 11px; margin-top: 3px;" x-show="f.hint" x-text="f.hint"></div>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+              </template>
+
+              <div x-show="cmd.error" style="margin-top: 12px; padding: 10px 12px; border: 1px solid var(--danger, #dc2626); border-radius: 8px; color: var(--danger, #dc2626); font-size: 13px;" x-text="cmd.error"></div>
+
+              <div style="display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; align-items: center;">
+                <button type="button" class="btn btn-primary" :disabled="cmd.busy" @click="cmdSubmit()">
+                  <span x-text="cmd.busy ? 'در حال اجرا...' : cmdSubmitLabel()"></span>
+                </button>
+                <button type="button" class="btn btn-secondary" :disabled="cmd.busy" @click="cmdReset()">انصراف</button>
+                <span class="status-text status-warn" x-show="cmdMissingFields().length > 0">
+                  اطلاعات ناقص است — فیلدهای ستاره‌دار را تکمیل کنید
+                </span>
+              </div>
+            </div>
+
+            <!-- Step 3: done -->
+            <div class="card" x-show="cmd.step === 'done'" style="margin-bottom: 14px;">
+              <h2 style="margin: 0 0 6px; font-size: 16px;">✅ <span x-text="cmd.success?.title"></span></h2>
+              <p style="margin: 0 0 6px; font-size: 13.5px;" x-show="cmd.success?.identity" x-text="cmd.success?.identity"></p>
+              <p style="margin: 0 0 14px; font-size: 13px; color: var(--text-muted);" x-show="cmd.success?.detail" x-text="cmd.success?.detail"></p>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <button type="button" class="btn btn-primary btn-sm" x-show="cmd.success?.tab" @click="switchTab(cmd.success?.tab); cmdReset()">رفتن به بخش مربوطه</button>
+                <button type="button" class="btn btn-secondary btn-sm" @click="cmdReset()">فرمان جدید</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- SMART CHAT (secondary mode) -->
+          <div class="chat-workspace" x-show="assistantMode === 'chat'" x-cloak>
             <div class="chat-main-pane">
               <div class="chat-topbar">
                 <div style="display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap;">
@@ -995,7 +1148,13 @@
                     </div>
 
                     <div class="meta-line" style="margin-top: 6px;">
-                      <span class="num" x-text="(prov.models?.length || 0) + ' مدل'"></span>
+                      <span
+                        class="num"
+                        style="cursor: pointer; text-decoration: underline dotted;"
+                        x-text="(prov.models?.length || 0) + ' مدل'"
+                        @click="switchTab('models'); modelSearch = prov.name"
+                        title="نمایش مدل‌های این سرویس‌دهنده در تب مدل‌ها (کلیک روی هر مدل = دایرکتوری)"
+                      ></span>
                       <span class="sep">·</span>
                       <span class="num" x-text="(prov.models?.filter(m => m.isFree).length || 0) + ' رایگان'"></span>
                       <span class="sep">·</span>
@@ -1094,7 +1253,13 @@
                     <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
                       <input type="checkbox" :checked="selectedModelIds.includes(m.id)" @change="toggleSelectCuratedModel(m.id)" :disabled="!isAdmin" />
                       <div style="min-width: 0;">
-                        <div class="mono" style="font-weight: 700; font-size: 14px; color: var(--accent-2); word-break: break-all;" x-text="m.id"></div>
+                        <div
+                          class="mono"
+                          style="font-weight: 700; font-size: 14px; color: var(--accent-2); word-break: break-all; cursor: pointer; text-decoration: underline dotted;"
+                          x-text="m.id"
+                          @click="openModelDirectory(m.id)"
+                          title="بازکردن دایرکتوری مدل: خدمات‌دهنده‌ها، میزبان‌های بالادست و مدل‌های مشابه"
+                        ></div>
                         <div class="meta-line" style="font-size: 11px;">
                           <span>سرویس‌دهنده: <strong class="mono" x-text="m.providerId || 'openrouter'"></strong></span>
                           <template x-if="m.contextLength">
@@ -1106,6 +1271,7 @@
                         </div>
                       </div>
                     </div>
+                    <button type="button" class="btn btn-secondary btn-sm" @click="openModelDirectory(m.id)" title="دایرکتوری مدل">دایرکتوری</button>
                     <span class="tag-chip mono" x-text="m.hostRouting?.mode || 'auto'"></span>
                   </div>
 
@@ -2660,6 +2826,112 @@
         </section>
       </div>
     </main>
+
+    <!-- Model Directory Modal (دایرکتوری مدل) -->
+    <div class="modal-backdrop" x-show="modelDir.open" x-cloak @keydown.escape.window="closeModelDirectory()">
+      <div class="modal-panel" style="max-width: 820px; max-height: 92vh; overflow-y: auto;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 12px;">
+          <div style="min-width: 0;">
+            <strong style="font-size: 15.5px;">دایرکتوری مدل</strong>
+            <div class="mono" style="color: var(--accent-2); word-break: break-all; font-size: 13.5px; margin-top: 2px;" x-text="modelDir.model?.modelId"></div>
+            <div class="meta-line" style="margin-top: 4px;">
+              <span>سرویس‌دهنده: <strong class="mono" x-text="modelDir.model?.providerId || '—'"></strong></span>
+              <template x-if="modelDir.model?.ownedBy">
+                <span><span class="sep">·</span><span>سازنده: <strong x-text="modelDir.model.ownedBy"></strong></span></span>
+              </template>
+              <template x-if="modelDir.related?.family">
+                <span><span class="sep">·</span><span>خانواده: <strong class="mono" x-text="modelDir.related.family"></strong></span></span>
+              </template>
+            </div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" @click="closeModelDirectory()">بستن ×</button>
+        </div>
+
+        <p x-show="modelDir.loading" class="meta-line">در حال دریافت میزبان‌ها و مدل‌های مشابه...</p>
+        <p x-show="modelDir.error" class="status-text status-warn" x-text="modelDir.error"></p>
+
+        <template x-if="modelDir.hosts">
+          <div style="margin-bottom: 16px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+              <h4 style="margin: 0; font-size: 13.5px;">خدمات‌دهنده‌های بالادست این مدل</h4>
+              <button type="button" class="btn btn-secondary btn-sm" :disabled="modelDir.loading" @click="syncModelDirectoryHosts()">همگام‌سازی میزبان‌ها</button>
+            </div>
+            <p class="meta-line" x-show="!modelDir.hosts.upstreamDiscovered" style="margin: 6px 0;">
+              کشف میزبان بالادست انجام نشد<span x-show="modelDir.hosts.upstreamProviderName"> (سرویس‌دهنده: <span x-text="modelDir.hosts.upstreamProviderName"></span>)</span> — سرویس‌دهنده باید قابلیت host routing داشته باشد.
+            </p>
+            <div class="form-grid" x-show="modelDir.hosts.upstreamDiscovered">
+              <template x-for="(h, i) in modelDir.hosts.upstreamHosts" :key="i">
+                <div class="card" style="padding: 8px 12px; display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap;">
+                  <div style="min-width: 0;">
+                    <strong style="font-size: 13px;" x-text="h.name"></strong>
+                    <span class="meta-line mono" x-show="h.upstreamModelId" x-text="h.upstreamModelId"></span>
+                  </div>
+                  <div class="meta-line">
+                    <span x-show="h.latencyMs">تأخیر: <span class="num" x-text="h.latencyMs + 'ms'"></span></span>
+                    <span class="sep" x-show="h.latencyMs">·</span>
+                    <span x-show="h.promptCostPerToken !== null && h.promptCostPerToken !== undefined">ورودی: <span class="num" x-text="'$' + ((h.promptCostPerToken || 0) * 1_000_000).toFixed(3) + '/1M'"></span></span>
+                    <span class="sep" x-show="h.completionCostPerToken !== null && h.completionCostPerToken !== undefined">·</span>
+                    <span x-show="h.completionCostPerToken !== null && h.completionCostPerToken !== undefined">خروجی: <span class="num" x-text="'$' + ((h.completionCostPerToken || 0) * 1_000_000).toFixed(3) + '/1M'"></span></span>
+                  </div>
+                </div>
+              </template>
+            </div>
+            <h4 style="margin: 14px 0 6px; font-size: 13.5px;">سرویس‌دهنده‌های LiteRoute که این مدل را می‌شناسند</h4>
+            <div class="form-grid">
+              <template x-for="(lp, i) in modelDir.hosts.liteRouteProviders" :key="i">
+                <div class="card" style="padding: 8px 12px; display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap;">
+                  <strong style="font-size: 13px;" x-text="lp.providerName"></strong>
+                  <div class="meta-line">
+                    <span class="mono" x-text="lp.modelId"></span>
+                    <span class="sep">·</span>
+                    <span x-text="lp.lastStatus || 'unknown'"></span>
+                  </div>
+                </div>
+              </template>
+              <p class="meta-line" x-show="modelDir.hosts.liteRouteProviders.length === 0" style="margin: 4px 0;">هیچ سرویس‌دهندهٔ فعالی این مدل را ارائه نمی‌کند.</p>
+            </div>
+          </div>
+        </template>
+
+        <template x-if="modelDir.related">
+          <div>
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
+              <h4 style="margin: 0; font-size: 13.5px;">
+                مدل‌های مشابه از شرکت‌های دیگر
+                <span class="meta-line mono" x-show="modelDir.related.family" x-text="'(خانواده: ' + modelDir.related.family + ')'"></span>
+              </h4>
+              <span class="meta-line" x-show="modelDir.related.source === 'discovery'">از کاتالوگ زندهٔ سرویس‌دهنده</span>
+              <span class="meta-line" x-show="modelDir.related.source === 'offline' && modelDir.related.related.length > 0">از کاتالوگ محلی</span>
+            </div>
+            <p class="meta-line" x-show="modelDir.related.discoveryError" style="margin: 6px 0;" x-text="'کشف کاتالوگ زنده ناموفق بود: ' + modelDir.related.discoveryError"></p>
+            <div class="form-grid" style="margin-top: 8px;">
+              <template x-for="r in modelDir.related.related" :key="r.modelId">
+                <div class="card" style="padding: 8px 12px; display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap;">
+                  <div style="min-width: 0;">
+                    <strong class="mono" style="font-size: 12.5px; word-break: break-all;" x-text="r.modelId"></strong>
+                    <div class="meta-line" style="font-size: 11px;">
+                      <span x-show="r.ownedBy" x-text="r.ownedBy"></span>
+                      <span class="sep" x-show="r.ownedBy">·</span>
+                      <span class="tag-chip" x-show="r.isFree" style="color: var(--success, #16a34a);">رایگان</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn-primary btn-sm"
+                    :disabled="modelDir.quickAdd[r.modelId] === 'busy' || modelDir.quickAdd[r.modelId] === 'done'"
+                    @click="quickRegisterRelated(r)"
+                    x-text="modelDir.quickAdd[r.modelId] === 'busy' ? 'در حال ثبت...' : modelDir.quickAdd[r.modelId] === 'done' ? 'ثبت شد ✓' : modelDir.quickAdd[r.modelId] === 'error' ? 'خطا — تلاش مجدد' : 'ثبت این مدل'"
+                  ></button>
+                </div>
+              </template>
+              <p class="meta-line" x-show="modelDir.related.related.length === 0" style="margin: 4px 0;">
+                مدل مشابهی از این خانواده پیدا نشد — بعد از همگام‌سازی میزبان‌ها یا با دسترسی سرویس‌دهنده دوباره امتحان کنید.
+              </p>
+            </div>
+          </div>
+        </template>
+      </div>
+    </div>
 
     <!-- Delete Confirmation Modal -->
     <div class="modal-backdrop" x-show="modal.open" x-cloak @keydown.escape.window="modal.open = false">

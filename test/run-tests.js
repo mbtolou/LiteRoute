@@ -2189,6 +2189,123 @@ const stream = await openrouter.chat.send({
     assert.ok(loginHtml.includes('wiz-upstream-proxy') && loginHtml.includes('buildWizardUpstreamProxy'));
     assert.ok(appJs.includes('upstreamProxy') && appJs.includes('proxyMode'));
   });
+
+  await t.test('17. Command wizard: deterministic intent parsing, /commands/parse API & model directory (related models)', async () => {
+    // --- Unit: parseCommand intents ---
+    const { parseCommand } = await import('../lib/commands.js');
+    const { extractModelFamily, filterRelatedModels } = await import('../lib/providers.js');
+    const ctx = {
+      providers: [{ id: 'prov-x', name: 'OpenRouter', preset: 'openrouter', enabled: true }],
+      modelCatalog: [{ fullId: 'OpenRouter/z-ai/glm-5.3-flash', modelId: 'z-ai/glm-5.3-flash', isFree: true }],
+    };
+
+    const modelCmd = parseCommand('مدل z-ai/glm-5.3-flash رو از openrouter ثبت کن', ctx);
+    assert.equal(modelCmd.intent, 'model');
+    assert.equal(modelCmd.identity.value, 'z-ai/glm-5.3-flash');
+    assert.deepEqual(modelCmd.missing, [], 'modelId + providerId must both be pre-picked');
+    assert.equal(modelCmd.fields.find((f) => f.key === 'providerId').value, 'prov-x');
+
+    const providerCmd = parseCommand('یک provider جدید برای deepseek اضافه کن با کلید sk-abc123XYZ456789012345', ctx);
+    assert.equal(providerCmd.intent, 'provider');
+    assert.equal(providerCmd.fields.find((f) => f.key === 'preset').value, 'deepseek');
+    assert.ok(providerCmd.fields.find((f) => f.key === 'baseUrl').value.includes('api.deepseek.com'), 'preset default baseUrl is prefilled');
+    assert.equal(providerCmd.fields.find((f) => f.key === 'apiKey').value, 'sk-abc123XYZ456789012345');
+    assert.deepEqual(providerCmd.missing, []);
+
+    const strategyCmd = parseCommand('استراتژی جدید ارزون بساز به اسم economic با بودجه 5 دلار', ctx);
+    assert.equal(strategyCmd.intent, 'strategy');
+    assert.equal(strategyCmd.fields.find((f) => f.key === 'name').value, 'economic');
+    assert.equal(strategyCmd.fields.find((f) => f.key === 'type').value, 'cheapest');
+    assert.equal(strategyCmd.fields.find((f) => f.key === 'max_cost').value, 5);
+    assert.deepEqual(strategyCmd.missing, []);
+
+    const proxyCmd = parseCommand('پروکسی خروجی رو روی http://127.0.0.1:7890 بذار', ctx);
+    assert.equal(proxyCmd.intent, 'proxy');
+    assert.equal(proxyCmd.fields.find((f) => f.key === 'url').value, 'http://127.0.0.1:7890');
+    assert.deepEqual(proxyCmd.missing, []);
+    assert.equal(parseCommand('یه چیزی یه جوری', ctx).intent, 'unknown');
+
+    // --- Unit: family extraction + related filtering ---
+    assert.equal(extractModelFamily('z-ai/glm-5.3-flash:free'), 'glm');
+    assert.equal(extractModelFamily('GLM-4.6'), 'glm');
+    const related = filterRelatedModels(
+      [
+        { id: 'z-ai/glm-5.3-flash:free' },
+        { id: 'thudm/glm-4.6', pricing: { prompt: '0', completion: '0' } },
+        { id: 'deepseek/deepseek-chat-v3', pricing: { prompt: '0.001', completion: '0.002' } },
+        'glm-4.5-air',
+        { id: 'm-json' },
+      ],
+      'z-ai/glm-5.3-flash'
+    );
+    const relatedIds = related.map((r) => r.modelId);
+    assert.ok(relatedIds.includes('thudm/glm-4.6'), 'same family from another vendor must be included');
+    assert.ok(relatedIds.includes('glm-4.5-air'));
+    assert.ok(!relatedIds.includes('deepseek/deepseek-chat-v3'), 'different family must be excluded');
+    assert.ok(!relatedIds.includes('z-ai/glm-5.3-flash:free'), 'the model itself must be excluded');
+    assert.ok(related.find((r) => r.modelId === 'thudm/glm-4.6').isFree === true, 'zero pricing counts as free');
+
+    // --- API: /commands/parse ---
+    const parseRes = await fetch(`${lr.baseUrl}/api/commands/parse`, {
+      method: 'POST',
+      headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'یک provider برای groq اضافه کن' }),
+    });
+    assert.equal(parseRes.status, 200);
+    const parsedApi = await parseRes.json();
+    assert.equal(parsedApi.intent, 'provider');
+    assert.ok(parsedApi.fields.some((f) => f.key === 'apiKey'));
+    assert.ok(parsedApi.context.providers.every((p) => typeof p.name === 'string' && p.name), 'provider options must not leak secrets');
+
+    const parseNoAuth = await fetch(`${lr.baseUrl}/api/commands/parse`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'x' }),
+    });
+    assert.ok([401, 403].includes(parseNoAuth.status), 'parse endpoint requires auth');
+
+    const parseEmpty = await fetch(`${lr.baseUrl}/api/commands/parse`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ text: '   ' }),
+    });
+    assert.equal(parseEmpty.status, 400);
+
+    // --- API: model directory — related models from the live provider catalog ---
+    const provsJson = await (await fetch(`${lr.baseUrl}/api/providers`, { headers: adminHeaders })).json();
+    const mockProv = (provsJson.providers || []).find((p) => String(p.baseUrl || '').includes('127.0.0.1') && (p.models || []).length > 0);
+    assert.ok(mockProv, 'a mock provider with discovered models must exist by scenario 17');
+
+    const addRelatedModel = await fetch(`${lr.baseUrl}/api/models`, {
+      method: 'POST',
+      headers: { ...adminHeaders, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ modelId: 'model-cheap-wizard', providerId: mockProv.id, discoverHosts: false }),
+    });
+    assert.equal(addRelatedModel.status, 201);
+    const addedModel = (await addRelatedModel.json()).model;
+    assert.ok(addedModel.id);
+
+    const relatedRes = await fetch(`${lr.baseUrl}/api/models/${addedModel.id}/related`, { headers: adminHeaders });
+    assert.equal(relatedRes.status, 200);
+    const relatedApi = await relatedRes.json();
+    assert.equal(relatedApi.ok, true);
+    assert.equal(relatedApi.family, 'model');
+    assert.equal(relatedApi.source, 'discovery', 'mock provider catalog must be discovered live');
+    const apiRelatedIds = relatedApi.related.map((r) => r.modelId);
+    assert.ok(apiRelatedIds.includes('model-expensive'), 'same-family sibling must be suggested');
+    assert.ok(apiRelatedIds.includes('model-free'));
+    assert.ok(!apiRelatedIds.includes('m-json'), 'different-family model must not be suggested');
+    assert.ok(!apiRelatedIds.includes('model-cheap-wizard'), 'self must not appear');
+
+    const relatedMissing = await fetch(`${lr.baseUrl}/api/models/does-not-exist/related`, { headers: adminHeaders });
+    assert.equal(relatedMissing.status, 404);
+
+    // --- UI wiring ---
+    const indexHtml = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+    const wizardJs = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+    assert.ok(indexHtml.includes('runCommandParse') && indexHtml.includes('openModelDirectory') && indexHtml.includes('cmdSubmitLabel'));
+    assert.ok(wizardJs.includes('assistantMode') && wizardJs.includes('quickRegisterRelated') && wizardJs.includes('buildCmdPayload'));
+  });
 });
 
 

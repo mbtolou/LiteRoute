@@ -282,6 +282,28 @@ function liteRouteApp() {
     chatSessions: [],
     activeSessionId: '',
     assistantResult: null,
+    // Command wizard (منوی فرمان‌ها) — default mode of the assistant tab
+    assistantMode: 'commands',
+    cmd: {
+      step: 'input', // input | overview | done
+      text: '',
+      parsed: null,
+      form: {},
+      showAdvanced: false,
+      busy: false,
+      error: '',
+      success: null,
+    },
+    // Model directory (دایرکتوری مدل): hosts + LiteRoute providers + similar models
+    modelDir: {
+      open: false,
+      loading: false,
+      error: '',
+      model: null,
+      hosts: null,
+      related: null,
+      quickAdd: {},
+    },
 
     snippetKeyId: '',
     snippets: { python: '', javascript: '', curl: '', curlStream: '' },
@@ -1866,6 +1888,272 @@ function liteRouteApp() {
       });
       this.persistChatSessions();
       this.scrollChatToBottom();
+    },
+
+    // ---------- Command wizard (منوی فرمان‌ها) ----------
+    cmdSamples: [
+      'مدل z-ai/glm-5.3-flash رو از openrouter ثبت کن',
+      'یک provider جدید برای deepseek اضافه کن',
+      'استراتژی جدید ارزون بساز به اسم economic با بودجه 5 دلار',
+      'پروکسی خروجی رو روی http://127.0.0.1:7890 بذار',
+    ],
+
+    setAssistantMode(mode) {
+      this.assistantMode = mode === 'chat' ? 'chat' : 'commands';
+    },
+
+    cmdUseSample(text) {
+      this.cmd.text = text;
+      this.runCommandParse();
+    },
+
+    cmdReset() {
+      this.cmd.step = 'input';
+      this.cmd.parsed = null;
+      this.cmd.form = {};
+      this.cmd.showAdvanced = false;
+      this.cmd.error = '';
+      this.cmd.success = null;
+    },
+
+    cmdVisibleFields() {
+      return (this.cmd.parsed?.fields || []).filter((f) => !f.advanced);
+    },
+
+    cmdAdvancedFields() {
+      return (this.cmd.parsed?.fields || []).filter((f) => f.advanced);
+    },
+
+    cmdMissingFields() {
+      const missing = this.cmd.parsed?.missing || [];
+      return missing.filter((k) => {
+        const v = this.cmd.form[k];
+        return Array.isArray(v) ? v.length === 0 : !String(v ?? '').trim();
+      });
+    },
+
+    onCmdPresetChange() {
+      const f = this.cmd.form;
+      const preset = (this.presets || []).find((p) => p.id === f.preset);
+      if (preset && preset.baseUrl) f.baseUrl = preset.baseUrl;
+    },
+
+    async runCommandParse() {
+      if (!this.isAdmin) {
+        this.toast('این بخش فقط برای مدیر مجاز است.', 'warning');
+        return;
+      }
+      const text = String(this.cmd.text || '').trim();
+      if (!text) {
+        this.toast('متن درخواست را بنویسید یا یکی از نمونه‌ها را انتخاب کنید.', 'warning');
+        return;
+      }
+      this.cmd.busy = true;
+      this.cmd.error = '';
+      try {
+        const parsed = await this.apiFetch('/api/commands/parse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text }),
+        });
+        const form = {};
+        for (const f of parsed.fields || []) {
+          form[f.key] = f.value !== undefined && f.value !== null ? f.value : f.type === 'bool' ? false : f.type === 'number' ? 0 : f.type === 'multiselect' ? [] : '';
+        }
+        this.cmd.parsed = parsed;
+        this.cmd.form = form;
+        this.cmd.showAdvanced = false;
+        this.cmd.step = 'overview';
+      } catch (err) {
+        this.cmd.error = err.message || 'خطا در تحلیل درخواست.';
+      } finally {
+        this.cmd.busy = false;
+      }
+    },
+
+    cmdSubmitLabel() {
+      const intent = this.cmd.parsed?.intent;
+      return { provider: 'افزودن و تست سرویس‌دهنده', model: 'ثبت مدل و کشف میزبان‌ها', strategy: 'ایجاد استراتژی', proxy: 'ذخیرهٔ تنظیمات پروکسی' }[intent] || 'اعمال';
+    },
+
+    buildCmdPayload() {
+      const f = this.cmd.form;
+      const intent = this.cmd.parsed?.intent;
+      if (intent === 'provider') {
+        return {
+          path: '/api/providers',
+          body: {
+            name: f.name,
+            preset: f.preset,
+            baseUrl: f.baseUrl,
+            apiKey: f.apiKey,
+            authType: f.authType || 'auto',
+            siteUrl: f.siteUrl || '',
+            appTitle: f.appTitle || '',
+            organization: f.organization || '',
+            proxyMode: f.proxyMode || 'inherit',
+            proxyUrl: f.proxyUrl || '',
+          },
+          successTab: 'providers',
+        };
+      }
+      if (intent === 'model') {
+        return {
+          path: '/api/models',
+          body: {
+            modelId: f.modelId,
+            providerId: f.providerId,
+            ownedBy: f.ownedBy || '',
+            isFree: Boolean(f.isFree),
+            contextLength: Number(f.contextLength) || 128000,
+            promptPricePerMillion: Number(f.promptPricePerMillion) || 0,
+            completionPricePerMillion: Number(f.completionPricePerMillion) || 0,
+            modality: f.modality || 'text->text',
+            strategyType: f.strategyType || 'ordered',
+            discoverHosts: f.discoverHosts !== false,
+          },
+          successTab: 'models',
+        };
+      }
+      if (intent === 'strategy') {
+        return {
+          path: '/api/strategies',
+          body: {
+            name: f.name,
+            strategy: {
+              type: f.type || 'cheapest',
+              models: Array.isArray(f.models) ? f.models : [],
+              max_cost: Number(f.max_cost) || 0,
+              rpm: Number(f.rpm) || 0,
+              max_tokens_daily: Number(f.max_tokens_daily) || 0,
+              budget_alert_pct: Number(f.budget_alert_pct) || 80,
+              priority: Number(f.priority) || 1,
+              fallback_free: Boolean(f.fallback_free),
+            },
+          },
+          successTab: 'keys',
+        };
+      }
+      if (intent === 'proxy') {
+        return {
+          path: '/api/settings',
+          body: { upstreamProxy: { enabled: Boolean(f.enabled), url: f.url || '' } },
+          successTab: 'settings',
+        };
+      }
+      return null;
+    },
+
+    async cmdSubmit() {
+      if (!this.isAdmin) {
+        this.toast('این بخش فقط برای مدیر مجاز است.', 'warning');
+        return;
+      }
+      const missing = this.cmdMissingFields();
+      if (missing.length > 0) {
+        const labels = missing.map((k) => (this.cmd.parsed?.fields || []).find((f) => f.key === k)?.label || k);
+        this.toast(`کمبود اطلاعات: ${labels.join('، ')}`, 'warning');
+        return;
+      }
+      const target = this.buildCmdPayload();
+      if (!target) {
+        this.toast('این فرمان هنوز قابل اجرای خودکار نیست.', 'warning');
+        return;
+      }
+      this.cmd.busy = true;
+      this.cmd.error = '';
+      try {
+        const res = await this.apiFetch(target.path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(target.body),
+        });
+        const identity = this.cmd.parsed?.identity || {};
+        this.cmd.success = {
+          title: this.cmd.parsed?.title || 'فرمان اجرا شد',
+          identity: `${identity.label || ''}: ${identity.value || ''}`.trim(),
+          tab: target.successTab,
+          detail:
+            this.cmd.parsed?.intent === 'model'
+              ? `${(res.discoveredHosts || []).length} میزبان بالادست کشف شد.`
+              : this.cmd.parsed?.intent === 'provider'
+                ? res.probeOk === false
+                  ? 'ثبت شد اما تست اتصال ناموفق بود — کلید/پروکسی را بررسی کنید.'
+                  : 'ثبت و تست اتصال با موفقیت انجام شد.'
+                : '',
+        };
+        this.cmd.step = 'done';
+        await this.loadState();
+      } catch (err) {
+        this.cmd.error = err.message || 'خطا در اجرای فرمان.';
+      } finally {
+        this.cmd.busy = false;
+      }
+    },
+
+    // ---------- Model directory (دایرکتوری مدل) ----------
+    async openModelDirectory(modelRef) {
+      const rec = (this.curatedModels || []).find((m) => m.id === modelRef || m.modelId === modelRef);
+      if (!rec) {
+        this.toast('مدل یافت نشد.', 'warning');
+        return;
+      }
+      this.modelDir = { open: true, loading: true, error: '', model: rec, hosts: null, related: null, quickAdd: {} };
+      const hostsReq = this.apiFetch(`/api/models/hosts?modelId=${encodeURIComponent(rec.modelId)}&providerId=${encodeURIComponent(rec.providerId || '')}`)
+        .then((r) => (this.modelDir.hosts = r))
+        .catch((e) => (this.modelDir.error = e.message || 'خطا در دریافت میزبان‌ها.'));
+      const relatedReq = this.apiFetch(`/api/models/${encodeURIComponent(rec.id)}/related`)
+        .then((r) => (this.modelDir.related = r))
+        .catch(() => (this.modelDir.related = { related: [], source: 'offline' }));
+      await Promise.allSettled([hostsReq, relatedReq]);
+      this.modelDir.loading = false;
+    },
+
+    closeModelDirectory() {
+      this.modelDir.open = false;
+    },
+
+    async syncModelDirectoryHosts() {
+      const rec = this.modelDir.model;
+      if (!rec) return;
+      this.modelDir.loading = true;
+      try {
+        await this.apiFetch(`/api/models/${encodeURIComponent(rec.id)}/discover-hosts`, { method: 'POST' });
+        const r = await this.apiFetch(`/api/models/hosts?modelId=${encodeURIComponent(rec.modelId)}&providerId=${encodeURIComponent(rec.providerId || '')}`);
+        this.modelDir.hosts = r;
+        await this.loadState();
+        this.toast('میزبان‌های بالادست دوباره کشف شدند.');
+      } catch (err) {
+        this.modelDir.error = err.message || 'خطا در همگام‌سازی میزبان‌ها.';
+      } finally {
+        this.modelDir.loading = false;
+      }
+    },
+
+    async quickRegisterRelated(r) {
+      const rec = this.modelDir.model;
+      if (!rec || !r?.modelId) return;
+      this.modelDir.quickAdd[r.modelId] = 'busy';
+      try {
+        await this.apiFetch('/api/models', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            modelId: r.modelId,
+            providerId: rec.providerId,
+            ownedBy: r.ownedBy || '',
+            isFree: Boolean(r.isFree),
+            contextLength: r.contextLength || 128000,
+            discoverHosts: true,
+          }),
+        });
+        this.modelDir.quickAdd[r.modelId] = 'done';
+        await this.loadState();
+        this.toast(`مدل "${r.modelId}" ثبت شد و میزبان‌هایش کشف شدند.`);
+      } catch (err) {
+        this.modelDir.quickAdd[r.modelId] = 'error';
+        this.toast(err.message || 'خطا در ثبت مدل.', 'error');
+      }
     },
 
     async startStarterAction(kind) {
