@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { once } from 'node:events';
 import { createLiteRouteApp } from '../server.js';
 import { createMockProviderServer } from '../lib/mock.js';
 import { pickRecommendedFreeModel } from '../lib/providers.js';
-import { normalizeUpstreamProxyUrl, resolveUpstreamProxyUrl } from '../lib/upstream.js';
+import { describeUpstreamFailure, normalizeUpstreamProxyUrl, resolveUpstreamProxyUrl } from '../lib/upstream.js';
 
 function createTempEnv() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'literoute-test-'));
@@ -27,6 +29,71 @@ async function startHttp(app) {
       });
     });
   });
+}
+
+// Minimal HTTP forward proxy for tests: undici ProxyAgent CONNECT-tunnels ALL
+// targets (plain http included), so both CONNECT and absolute-form requests are handled.
+// This is the E2E harness that would have caught the undici-fetch dispatcher bug.
+function startForwardProxy() {
+  const log = [];
+  const server = net.createServer((client) => {
+    client.once('error', () => {});
+    (async () => {
+      try {
+        let buf = Buffer.alloc(0);
+        while (!buf.includes('\r\n\r\n')) buf = Buffer.concat([buf, ...await once(client, 'data')]);
+        const idx = buf.indexOf('\r\n\r\n');
+        const lines = buf.slice(0, idx).toString('latin1').split('\r\n');
+        const rest = buf.slice(idx + 4);
+        const headers = {};
+        for (const line of lines.slice(1)) {
+          const i = line.indexOf(':');
+          if (i > 0) headers[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
+        }
+        const connectMatch = /^CONNECT\s+(\S+):(\d+)\s+HTTP\/1\.[01]$/i.exec(lines[0]);
+        if (connectMatch) {
+          const [, host, port] = connectMatch;
+          log.push(`CONNECT ${host}:${port}`);
+          const upstream = net.createConnection(Number(port), host);
+          upstream.once('error', () => {
+            try { client.end('HTTP/1.1 502 Bad Gateway\r\n\r\n'); } catch {}
+          });
+          upstream.once('connect', () => {
+            client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+            if (rest.length) upstream.write(rest);
+            client.pipe(upstream);
+            upstream.pipe(client);
+          });
+          return;
+        }
+        const [method, target] = lines[0].split(' ');
+        const cl = Number(headers['content-length'] || 0);
+        let body = rest;
+        while (body.length < cl) body = Buffer.concat([body, ...await once(client, 'data')]);
+        body = cl ? body.slice(0, cl) : undefined;
+        if (!/^https?:\/\//.test(target)) {
+          client.end('HTTP/1.1 400 Bad Request\r\nconnection: close\r\n\r\n');
+          return;
+        }
+        log.push(`${method} ${target}`);
+        const res = await fetch(target, {
+          method,
+          headers: { authorization: headers.authorization || '', 'content-type': headers['content-type'] || '' },
+          body,
+          signal: AbortSignal.timeout(8000),
+        });
+        const text = await res.text();
+        client.end(
+          `HTTP/1.1 ${res.status} ${res.statusText || 'OK'}\r\n` +
+            `content-type: ${res.headers.get('content-type') || 'application/json'}\r\n` +
+            `content-length: ${Buffer.byteLength(text)}\r\nconnection: close\r\n\r\n${text}`
+        );
+      } catch {
+        try { client.end('HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\n'); } catch {}
+      }
+    })();
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port, log })));
 }
 
 test('LiteRoute End-to-End Suite', async (t) => {
@@ -1954,6 +2021,15 @@ const stream = await openrouter.chat.send({
     assert.equal(resolveUpstreamProxyUrl({ proxyMode: 'custom', proxyUrl: 'http://per-provider:9' }, {}), 'http://per-provider:9');
     assert.throws(() => resolveUpstreamProxyUrl({ proxyMode: 'custom', proxyUrl: '' }, globalOn), /خالی است/);
 
+    // --- Unit: describeUpstreamFailure unwraps the hidden cause chain ---
+    const chained = new TypeError('fetch failed');
+    chained.cause = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), { code: 'ECONNREFUSED' });
+    assert.ok(describeUpstreamFailure(chained).includes('ECONNREFUSED'), 'must unwrap err.cause');
+    assert.equal(describeUpstreamFailure(new Error('no cause')), '', 'errors without a cause must yield an empty string');
+    const agg = new TypeError('fetch failed');
+    agg.cause = Object.assign(new Error('multiple failures'), { errors: [Object.assign(new Error('connect ETIMEDOUT 10.0.0.9:8080'), { code: 'ETIMEDOUT' })] });
+    assert.ok(describeUpstreamFailure(agg).includes('ETIMEDOUT'), 'must descend into AggregateError.errors');
+
     // --- sanitizeProviderForApi masks proxy credentials ---
     const { sanitizeProviderForApi } = await import('../lib/providers.js');
     const sanitized = sanitizeProviderForApi({ proxyMode: 'custom', proxyUrl: 'http://alice:s3cret@10.0.0.9:8118', name: 'x', baseUrl: 'http://x/v1' });
@@ -2014,6 +2090,31 @@ const stream = await openrouter.chat.send({
     });
     assert.equal(patchCustom.status, 200);
     assert.equal((await patchCustom.json()).ok, false, 'custom dead proxy must fail');
+
+    // --- E2E regression: a HEALTHY proxy must succeed (undici's own fetch + ProxyAgent).
+    // Guards against Node's built-in fetch rejecting npm-undici dispatchers
+    // ("InvalidArgumentError: invalid onRequestStart method" → opaque "fetch failed").
+    const fwd = await startForwardProxy();
+    try {
+      const patchHealthy = await fetch(`${lr.baseUrl}/api/providers/${provId}`, {
+        method: 'PATCH',
+        headers: adminHeaders,
+        body: JSON.stringify({ proxyMode: 'custom', proxyUrl: `http://127.0.0.1:${fwd.port}`, retest: true }),
+      });
+      assert.equal(patchHealthy.status, 200);
+      const healthyData = await patchHealthy.json();
+      assert.equal(
+        healthyData.ok,
+        true,
+        `provider discovery must succeed through a healthy proxy${healthyData.ok ? '' : ` — error: ${healthyData.error}`}`
+      );
+      assert.ok(
+        fwd.log.some((entry) => entry.startsWith('GET ')),
+        'discovery traffic must actually flow through the proxy'
+      );
+    } finally {
+      await new Promise((r) => fwd.server.close(r));
+    }
 
     // --- Invalid inputs rejected ---
     const patchBogus = await fetch(`${lr.baseUrl}/api/providers/${provId}`, {
