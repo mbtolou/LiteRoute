@@ -586,6 +586,114 @@
               <p style="margin: 0 0 12px; font-size: 13px; color: var(--text-muted);" x-text="cmd.parsed?.summary"></p>
               <p x-show="cmd.parsed?.hint" class="status-text status-warn" style="margin: 0 0 12px;" x-text="cmd.parsed?.hint"></p>
 
+              <!-- Resolved model profile: identity + every upstream provider/endpoint -->
+              <template x-if="cmd.profile">
+                <div style="margin: 0 0 14px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden;">
+                  <div style="display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 12px; background: rgba(255,255,255,0.03); border-bottom: 1px solid var(--border);">
+                    <div style="min-width: 0;">
+                      <strong style="font-size: 14px;" x-text="cmd.profile.displayName"></strong>
+                      <div class="meta-line mono" style="margin-top: 2px; word-break: break-all;" x-text="cmd.profile.modelId"></div>
+                    </div>
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                      <span class="tag-chip" x-text="'کانتکست: ' + cmdContextLabel(cmd.profile.contextLength)"></span>
+                      <span class="tag-chip" x-show="cmd.profile.maxCompletionTokens" x-text="'خروجی: ' + cmdContextLabel(cmd.profile.maxCompletionTokens)"></span>
+                      <span class="tag-chip" x-show="cmd.profile.modality" x-text="'مدالیته: ' + cmd.profile.modality"></span>
+                      <span class="tag-chip" x-show="cmd.profile.isFree" x-text="'رایگان'"></span>
+                    </div>
+                  </div>
+                  <div style="padding: 10px 12px;">
+                    <div class="meta-line" style="margin-bottom: 8px;" x-text="cmd.profile.endpoints.length + ' سرویس‌دهنده/نقطهٔ اتصال شناسایی شد — قیمت‌ها به ازای هر میلیون توکن:'"></div>
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+                      <span class="tag-chip" x-show="cmd.profile.recommendations?.cheapest" x-text="'ارزان‌ترین: ' + cmd.profile.recommendations?.cheapest"></span>
+                      <span class="tag-chip" x-show="cmd.profile.recommendations?.fastest" x-text="'سریع‌ترین: ' + cmd.profile.recommendations?.fastest"></span>
+                      <span class="tag-chip" x-show="cmd.profile.recommendations?.mostReliable" x-text="'پایدارترین: ' + cmd.profile.recommendations?.mostReliable"></span>
+                    </div>
+                    <div style="max-height: 300px; overflow: auto;" class="cmd-host-table-wrap">
+                      <table class="data-table cmd-host-table" style="width: 100%; font-size: 12.5px;">
+                        <thead>
+                          <tr>
+                            <th style="text-align: start; position: sticky; right: 0; top: 0; background: var(--surface); z-index: 2;">سرویس‌دهنده</th>
+                            <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">ورودی</th>
+                            <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">خروجی</th>
+                            <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">کانتکست</th>
+                            <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">تأخیر</th>
+                            <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">پایداری</th>
+                            <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">وضعیت</th>
+                            <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">نقش/استراتژی</th>
+                            <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">API key (اختیاری)</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <template x-for="(ep, i) in cmdProfileEndpoints()" :key="i">
+                            <tr>
+                              <td class="mono" style="word-break: break-all; position: sticky; right: 0; background: var(--surface);">
+                                <span x-text="ep.providerName"></span>
+                                <template x-if="cmdFlashLabel(ep)"><span class="meta-line" style="display: block; font-size: 10.5px;" x-text="cmdFlashLabel(ep)"></span></template>
+                              </td>
+                              <td x-text="ep.promptPerMillion === null ? '—' : cmdPriceLabel(ep.promptPerMillion)"></td>
+                              <td x-text="ep.completionPerMillion === null ? '—' : cmdPriceLabel(ep.completionPerMillion)"></td>
+                              <td x-text="cmdContextLabel(ep.contextLength)"></td>
+                              <td x-text="ep.latencyMs === null ? '—' : Math.round(ep.latencyMs) + 'ms'"></td>
+                              <td x-text="ep.uptimePct === null ? '—' : ep.uptimePct.toFixed(1) + '٪'"></td>
+                              <td x-text="cmdStatusLabel(ep.status)"></td>
+                              <td>
+                                <select class="select mono" style="min-width: 120px; font-size: 11.5px;" :value="cmdHostPlanValue(ep.providerName)" @change="setCmdHostPlan(ep.providerName, $event.target.value)" :disabled="cmd.busy">
+                                  <option value="">خودکار</option>
+                                  <option value="cheapest">ارزان‌ترین</option>
+                                  <option value="latency_first">کم‌ترین تأخیر</option>
+                                  <option value="quality_first">پایدارترین</option>
+                                  <option value="ordered">اولویت ثابت</option>
+                                  <option value="off">حذف (ignore)</option>
+                                </select>
+                              </td>
+                              <td>
+                                <input class="input mono" type="password" style="min-width: 130px; font-size: 11px;" :placeholder="providerForHost(ep.providerName) ? 'کلید مخصوص این میزبان' : 'provider یافت نشد'" :disabled="!providerForHost(ep.providerName) || cmd.busy" :value="cmdHostKeyValue(ep.providerName)" @change="setCmdHostKey(ep.providerName, $event.target.value)" />
+                              </td>
+                            </tr>
+                          </template>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              </template>
+              <p x-show="cmd.parsed?.profileError" class="status-text status-warn" style="margin: 0 0 12px;" x-text="cmd.parsed?.profileError"></p>
+
+              <p x-show="cmd.guidanceBusy" class="meta-line" style="margin: 0 0 12px;">⏳ در حال دریافت دستورالعمل هوش مصنوعی...</p>
+
+              <!-- AI guidance: structured, schema-constrained plan for next steps -->
+              <template x-if="cmd.guidance">
+                <div style="margin: 0 0 14px; border: 1px solid var(--accent-2, #3b82f6); border-radius: 10px; padding: 12px; background: rgba(59,130,246,0.06);">
+                  <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+                    <strong style="font-size: 13.5px;">🧭 دستورالعمل هوش مصنوعی</strong>
+                    <button type="button" class="btn btn-secondary btn-sm" @click="cmdApplyGuidance()">اعمال پیشنهادها روی فرم</button>
+                  </div>
+                  <p style="margin: 0 0 8px; font-size: 13px;" x-text="cmd.guidance.summary_fa"></p>
+                  <div class="meta-line" style="margin-bottom: 8px;">
+                    استراتژی پیشنهادی: <strong x-text="cmd.guidance.recommended_strategy"></strong>
+                    <template x-if="cmd.guidance.preferred_providers && cmd.guidance.preferred_providers.length">
+                      <span> · اولویت سرویس‌دهنده: <span x-text="cmd.guidance.preferred_providers.join('، ')"></span></span>
+                    </template>
+                  </div>
+                  <ol style="margin: 0 0 8px; padding-inline-start: 20px; font-size: 12.5px;">
+                    <template x-for="(s, i) in cmd.guidance.steps" :key="i">
+                      <li style="margin-bottom: 6px;">
+                        <strong x-text="s.title_fa"></strong>
+                        <div class="meta-line" style="font-size: 11.5px;" x-text="s.detail_fa"></div>
+                      </li>
+                    </template>
+                  </ol>
+                  <template x-if="cmd.guidance.warnings_fa && cmd.guidance.warnings_fa.length">
+                    <ul style="margin: 0; padding-inline-start: 20px; font-size: 12px; color: var(--warn, #d97706);">
+                      <template x-for="(w, i) in cmd.guidance.warnings_fa" :key="i">
+                        <li x-text="w"></li>
+                      </template>
+                    </ul>
+                  </template>
+                </div>
+              </template>
+              <p x-show="cmd.guidanceError" class="meta-line" style="margin: 0 0 12px;" x-text="'دستورالعمل هوشمند در دسترس نیست: ' + cmd.guidanceError"></p>
+
               <div class="form-grid">
                 <template x-for="f in cmdVisibleFields()" :key="f.key">
                   <div>

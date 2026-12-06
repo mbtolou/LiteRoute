@@ -293,6 +293,10 @@ function liteRouteApp() {
       busy: false,
       error: '',
       success: null,
+      profile: null,
+      guidance: null,
+      guidanceBusy: false,
+      guidanceError: '',
     },
     // Model directory (دایرکتوری مدل): hosts + LiteRoute providers + similar models
     modelDir: {
@@ -1914,6 +1918,10 @@ function liteRouteApp() {
       this.cmd.showAdvanced = false;
       this.cmd.error = '';
       this.cmd.success = null;
+      this.cmd.profile = null;
+      this.cmd.guidance = null;
+      this.cmd.guidanceBusy = false;
+      this.cmd.guidanceError = '';
     },
 
     cmdVisibleFields() {
@@ -1922,6 +1930,52 @@ function liteRouteApp() {
 
     cmdAdvancedFields() {
       return (this.cmd.parsed?.fields || []).filter((f) => f.advanced);
+    },
+
+    cmdContextLabel(n) {
+      const v = Number(n);
+      if (!Number.isFinite(v) || v <= 0) return '—';
+      if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(v % 1_000_000 ? 1 : 0)}M توکن`;
+      if (v >= 1_000) return `${Math.round(v / 1_000)}K توکن`;
+      return `${v} توکن`;
+    },
+
+    cmdPriceLabel(perMillion) {
+      const n = Number(perMillion);
+      if (!Number.isFinite(n)) return '—';
+      if (n === 0) return 'رایگان';
+      return `$${n < 0.01 ? n.toFixed(4) : n.toFixed(2)}`;
+    },
+
+    cmdStatusLabel(status) {
+      return { online: 'فعال', degraded: 'ناپایدار', unavailable: 'خارج از دسترس', unknown: 'نامشخص' }[status] || status || '—';
+    },
+
+    cmdFlashLabel(flash) {
+      const bits = [];
+      const r = this.cmd.profile?.recommendations || {};
+      if (r.cheapest && flash.providerName === r.cheapest) bits.push('ارزان‌ترین');
+      if (r.fastest && flash.providerName === r.fastest) bits.push('سریع‌ترین');
+      if (r.mostReliable && flash.providerName === r.mostReliable) bits.push('پایدارترین');
+      return bits.join(' · ');
+    },
+
+    cmdProfileEndpoints() {
+      return (this.cmd.profile?.endpoints || []).slice(0, 16);
+    },
+
+    cmdApplyGuidance() {
+      const g = this.cmd.guidance;
+      if (!g) return;
+      const setIfField = (key, value) => {
+        const f = (this.cmd.parsed?.fields || []).find((x) => x.key === key);
+        if (f && value !== undefined) this.cmd.form[key] = value;
+      };
+      if (g.recommended_strategy) setIfField('strategyType', g.recommended_strategy);
+      for (const step of g.steps || []) {
+        for (const [k, v] of Object.entries(step.field_updates || {})) setIfField(k, v);
+      }
+      this.toast('پیشنهادهای هوش مصنوعی روی فرم اعمال شد.');
     },
 
     cmdMissingFields() {
@@ -1963,11 +2017,42 @@ function liteRouteApp() {
         this.cmd.parsed = parsed;
         this.cmd.form = form;
         this.cmd.showAdvanced = false;
+        this.cmd.profile = parsed.profile || null;
+        this.cmd.guidance = parsed.guidance || null;
         this.cmd.step = 'overview';
+        this.cmd.busy = false;
+        // Fetch AI guidance in the background so a slow base model never blocks
+        // the overview panel; it lands and populates the card when ready.
+        if (this.cmd.profile && !this.cmd.guidance) this.loadCmdGuidance();
       } catch (err) {
         this.cmd.error = err.message || 'خطا در تحلیل درخواست.';
-      } finally {
         this.cmd.busy = false;
+      }
+    },
+
+    async loadCmdGuidance() {
+      const profile = this.cmd.profile;
+      if (!profile) return;
+      this.cmd.guidanceBusy = true;
+      try {
+        const g = await this.apiFetch('/api/commands/guidance', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profile, url: profile.url, message: this.cmd.text }),
+        });
+        if (g?.ok && g.guidance) {
+          this.cmd.guidance = g.guidance;
+          const recStrategy = g.guidance.recommended_strategy;
+          if (recStrategy && (this.cmd.parsed?.fields || []).some((f) => f.key === 'strategyType')) {
+            this.cmd.form.strategyType = recStrategy;
+          }
+        } else if (g?.error) {
+          this.cmd.guidanceError = g.error;
+        }
+      } catch (err) {
+        this.cmd.guidanceError = err.message || 'تولید دستورالعمل ناموفق بود.';
+      } finally {
+        this.cmd.guidanceBusy = false;
       }
     },
 

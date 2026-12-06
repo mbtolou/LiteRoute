@@ -2225,6 +2225,72 @@ const stream = await openrouter.chat.send({
     assert.deepEqual(proxyCmd.missing, []);
     assert.equal(parseCommand('یه چیزی یه جوری', ctx).intent, 'unknown');
 
+    // A pasted model-page URL alone must be recognized as a model request
+    const urlCmd = parseCommand('https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017', ctx);
+    assert.equal(urlCmd.intent, 'model', 'model-page URL must map to model intent');
+    assert.equal(urlCmd.modelPageUrl, 'https://openrouter.ai/deepseek/deepseek-v4.1-flash-1017');
+    assert.equal(urlCmd.fields.find((f) => f.key === 'modelId').value, 'deepseek/deepseek-v4.1-flash-1017');
+    assert.equal(urlCmd.fields.find((f) => f.key === 'providerId').value, 'prov-x', 'OpenRouter provider must be auto-picked');
+    assert.deepEqual(urlCmd.missing, []);
+
+    const { parseModelPageUrl, applyProfilePrefill } = await import('../lib/model-resolver.js');
+    assert.deepEqual(
+      { author: parseModelPageUrl('https://openrouter.ai/models/z-ai/glm-5.3-flash').author, site: parseModelPageUrl('https://openrouter.ai/models/z-ai/glm-5.3-flash').site },
+      { author: 'z-ai', site: 'openrouter' },
+      'the /models/ page form must resolve too'
+    );
+    assert.equal(parseModelPageUrl('https://example.com/foo/bar'), null, 'non-model hosts are not model pages');
+
+    const prefillFields = [
+      { key: 'modelId', value: '' },
+      { key: 'contextLength', value: 128000 },
+      { key: 'promptPricePerMillion', value: 0 },
+      { key: 'completionPricePerMillion', value: 0 },
+      { key: 'isFree', value: false },
+    ];
+    applyProfilePrefill(prefillFields, {
+      modelId: 'deepseek/deepseek-v4.1-flash-1017',
+      contextLength: 1048576,
+      isFree: false,
+      endpoints: [{ providerName: 'Ambient', promptPerMillion: 0.05, completionPerMillion: 0.25 }],
+    });
+    assert.equal(prefillFields.find((f) => f.key === 'modelId').value, 'deepseek/deepseek-v4.1-flash-1017');
+    assert.equal(prefillFields.find((f) => f.key === 'contextLength').value, 1048576);
+    assert.equal(prefillFields.find((f) => f.key === 'promptPricePerMillion').value, 0.05);
+
+    // --- Unit: resolveModelProfile against a mock endpoints API (no real network) ---
+    const { resolveModelProfile } = await import('../lib/model-resolver.js');
+    const resolverMock = createMockProviderServer({
+      name: 'or-resolver',
+      models: [{ id: 'acme/ultra-model', pricing: { prompt: '0.000001', completion: '0.000002' } }],
+      modelEndpoints: {
+        'acme/ultra-model': [
+          { provider_name: 'CheapCo', context_length: 128000, pricing: { prompt: '0.0000001', completion: '0.0000002' }, latency_last_30m: { p50: 900 }, uptime_last_1d: 99.5, status: 0 },
+          { provider_name: 'FastCo', context_length: 200000, pricing: { prompt: '0.000003', completion: '0.000004' }, latency_last_30m: { p50: 120 }, uptime_last_1d: 98.0, status: 0 },
+        ],
+      },
+    });
+    const rmInfo = await resolverMock.start(0);
+    try {
+      const profile = await resolveModelProfile({
+        url: 'https://openrouter.ai/acme/ultra-model',
+        config: {
+          providers: [{ id: 'prov-or', name: 'or-resolver', preset: 'openrouter', baseUrl: `${rmInfo.baseUrl.replace(/\/v1$/, '')}/api/v1`, apiKey: '', enabled: true }],
+          settings: { upstreamProxy: { enabled: false, url: '' } },
+        },
+      });
+      assert.equal(profile.ok, true, profile.error || 'resolver must succeed against mock endpoints');
+      assert.equal(profile.modelId, 'acme/ultra-model');
+      assert.equal(profile.endpoints.length, 2);
+      assert.equal(profile.recommendations.cheapest, 'CheapCo', 'cheapest endpoint by blended cost');
+      assert.equal(profile.recommendations.fastest, 'FastCo', 'fastest endpoint by latency');
+      assert.ok(Math.abs(profile.endpoints[0].promptPerMillion - 0.1) < 1e-9, 'per-token price must be converted to per-million');
+      assert.equal(profile.summary.kind, 'model_profile');
+      assert.ok(Array.isArray(profile.summary.nextSteps) && profile.summary.nextSteps.length > 0);
+    } finally {
+      await resolverMock.stop();
+    }
+
     // --- Unit: family extraction + related filtering ---
     assert.equal(extractModelFamily('z-ai/glm-5.3-flash:free'), 'glm');
     assert.equal(extractModelFamily('GLM-4.6'), 'glm');
