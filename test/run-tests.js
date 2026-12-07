@@ -7,14 +7,14 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { createLiteRouteApp } from '../server.js';
 import { createMockProviderServer } from '../lib/mock.js';
-import { pickRecommendedFreeModel } from '../lib/providers.js';
+import { isPrivateHostAddress, isPrivateIp, pickRecommendedFreeModel } from '../lib/providers.js';
 import { describeUpstreamFailure, normalizeUpstreamProxyUrl, resolveUpstreamProxyUrl } from '../lib/upstream.js';
 
 function createTempEnv() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'literoute-test-'));
   const configPath = path.join(dir, 'config.json');
   const masterKey = 'sk-lr-master-test-1234567890abcdef';
-  const instance = createLiteRouteApp({ configPath, masterKey });
+  const instance = createLiteRouteApp({ configPath, masterKey, allowPrivateUpstreams: true });
   return { dir, configPath, masterKey, ...instance };
 }
 
@@ -223,6 +223,84 @@ test('LiteRoute End-to-End Suite', async (t) => {
     assert.equal(afterLogout.status, 401);
   });
 
+  await t.test('1b. SSRF guard: pre-auth setup/probe reject private/loopback targets by default', async () => {
+    assert.equal(isPrivateIp('127.0.0.1'), true);
+    assert.equal(isPrivateIp('10.1.2.3'), true);
+    assert.equal(isPrivateIp('172.16.0.1'), true);
+    assert.equal(isPrivateIp('192.168.1.1'), true);
+    assert.equal(isPrivateIp('169.254.169.254'), true);
+    assert.equal(isPrivateIp('100.64.0.1'), true);
+    assert.equal(isPrivateIp('0.0.0.0'), true);
+    assert.equal(isPrivateIp('8.8.8.8'), false);
+    assert.equal(isPrivateIp('::1'), true);
+    assert.equal(isPrivateIp('::ffff:127.0.0.1'), true);
+    assert.equal(isPrivateIp('fc00::1'), true);
+    assert.equal(isPrivateIp('fe80::1'), true);
+    assert.equal(isPrivateIp('2606:4700::1111'), false);
+    assert.equal(isPrivateHostAddress('localhost'), true);
+    assert.equal(isPrivateHostAddress('metadata.google.internal'), true);
+    assert.equal(isPrivateHostAddress('ollama.local'), true);
+    assert.equal(isPrivateHostAddress('example.com'), false);
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'literoute-ssrf-'));
+    const masterKey = 'sk-lr-master-ssrf-1234567890abc';
+    const locked = createLiteRouteApp({ configPath: path.join(dir, 'config.json'), masterKey });
+    const lockedSrv = await startHttp(locked.app);
+    try {
+      const probeCases = [
+        'http://127.0.0.1:1/v1',
+        'http://localhost:11434/v1',
+        'http://10.0.0.5/v1',
+        'http://192.168.1.10/v1',
+        'http://[::1]:9/v1',
+        'http://169.254.169.254/latest/meta-data',
+      ];
+      for (const target of probeCases) {
+        const probe = await fetch(`${lockedSrv.baseUrl}/api/auth/setup-probe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+          body: JSON.stringify({ preset: 'custom', baseUrl: target, apiKey: 'sk-x' }),
+        });
+        assert.equal(probe.status, 400, `probe to ${target} must be blocked`);
+        const data = await probe.json();
+        assert.equal(data.error.code, 'invalid_input', `probe to ${target} must fail as invalid_input`);
+      }
+
+      const setupPrivate = await fetch(`${lockedSrv.baseUrl}/api/auth/setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+        body: JSON.stringify({
+          username: 'admin',
+          password: 'password123',
+          provider: { preset: 'custom', name: 'local', baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'sk-x' },
+        }),
+      });
+      assert.equal(setupPrivate.status, 400);
+
+      // With allowPrivateUpstreams the guard is skipped (local Ollama/LM Studio deployments)
+      const local = createLiteRouteApp({
+        configPath: path.join(dir, 'config2.json'),
+        masterKey,
+        allowPrivateUpstreams: true,
+      });
+      const localSrv = await startHttp(local.app);
+      try {
+        const probeAllowed = await fetch(`${localSrv.baseUrl}/api/auth/setup-probe`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+          body: JSON.stringify({ preset: 'custom', baseUrl: 'http://127.0.0.1:1/v1', apiKey: 'sk-x' }),
+        });
+        const allowedData = await probeAllowed.json();
+        assert.notEqual(allowedData.error?.code, 'invalid_input', 'loopback target must not be rejected by the SSRF guard');
+      } finally {
+        await localSrv.close();
+      }
+    } finally {
+      await lockedSrv.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   await t.test('2. Providers: add, auto-discover models & free tags, mask API key', async () => {
     const res1 = await fetch(`${lr.baseUrl}/api/providers`, {
       method: 'POST',
@@ -368,6 +446,20 @@ test('LiteRoute End-to-End Suite', async (t) => {
     assert.equal(qt.status, 200);
     const qtData = await qt.json();
     assert.equal(qtData.ok, true);
+
+    // 3g. free_first — a free model wins even when listed after paid ones
+    const kFreeFirst = await createKey('k-free-first', {
+      type: 'free_first',
+      models: ['primary/model-expensive', 'primary/model-cheap', 'primary/model-free'],
+      ignore_client_model: true,
+    });
+    const rFreeFirst = await fetch(`${lr.baseUrl}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${kFreeFirst.token}` },
+      body: JSON.stringify({ model: 'auto', messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    assert.equal(rFreeFirst.headers.get('x-literoute-model'), 'model-free');
+    await fetch(`${lr.baseUrl}/api/keys/${kFreeFirst.id}`, { method: 'DELETE', headers: adminHeaders });
 
     // Disable & delete key
     await fetch(`${lr.baseUrl}/api/keys/${kRR.id}`, {
@@ -762,7 +854,7 @@ test('LiteRoute End-to-End Suite', async (t) => {
       // Passwordless reset returns to needsSetup before testing provider wizard setup
       await fetch(`${wizSrv.baseUrl}/api/auth/reset`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute', Origin: wizSrv.baseUrl },
         body: JSON.stringify({}),
       });
 
@@ -807,7 +899,7 @@ test('LiteRoute End-to-End Suite', async (t) => {
       // Passwordless reset from UI (no password or masterKey needed) succeeds and returns system to needsSetup
       const passwordlessReset = await fetch(`${wizSrv.baseUrl}/api/auth/reset`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute', Origin: wizSrv.baseUrl },
         body: JSON.stringify({}),
       });
       assert.equal(passwordlessReset.status, 200);
@@ -2260,6 +2352,7 @@ const stream = await openrouter.chat.send({
 
     // --- Unit: resolveModelProfile against a mock endpoints API (no real network) ---
     const { resolveModelProfile } = await import('../lib/model-resolver.js');
+    const { discoverModelHosts } = await import('../lib/providers.js');
     const resolverMock = createMockProviderServer({
       name: 'or-resolver',
       models: [{ id: 'acme/ultra-model', pricing: { prompt: '0.000001', completion: '0.000002' } }],
@@ -2267,6 +2360,12 @@ const stream = await openrouter.chat.send({
         'acme/ultra-model': [
           { provider_name: 'CheapCo', context_length: 128000, pricing: { prompt: '0.0000001', completion: '0.0000002' }, latency_last_30m: { p50: 900 }, uptime_last_1d: 99.5, status: 0 },
           { provider_name: 'FastCo', context_length: 200000, pricing: { prompt: '0.000003', completion: '0.000004' }, latency_last_30m: { p50: 120 }, uptime_last_1d: 98.0, status: 0 },
+        ],
+        // OpenRouter serves free endpoints under their own ":free" slug, so a base-slug
+        // query alone hides them. Both the wizard profile and host discovery must merge them.
+        'acme/ultra-model:free': [
+          { provider_name: 'FastCo', context_length: 200000, pricing: { prompt: '0', completion: '0' }, latency_last_30m: { p50: 300 }, uptime_last_1d: 97.0, status: 0 },
+          { provider_name: 'FreeCo', context_length: 128000, pricing: { prompt: '0', completion: '0' }, latency_last_30m: { p50: 800 }, uptime_last_1d: 96.0, status: 0 },
         ],
       },
     });
@@ -2281,12 +2380,53 @@ const stream = await openrouter.chat.send({
       });
       assert.equal(profile.ok, true, profile.error || 'resolver must succeed against mock endpoints');
       assert.equal(profile.modelId, 'acme/ultra-model');
-      assert.equal(profile.endpoints.length, 2);
-      assert.equal(profile.recommendations.cheapest, 'CheapCo', 'cheapest endpoint by blended cost');
+      assert.equal(profile.endpoints.length, 3, 'free-slug hosts must be merged into the list');
+      assert.equal(profile.requestedVariant, null);
+      const fastCo = profile.endpoints.find((e) => e.providerName === 'FastCo');
+      assert.equal(fastCo.freeVariant, true, 'provider seen under :free must be flagged free-capable');
+      assert.equal(fastCo.paidVariant, true, 'the same provider still offers paid');
+      assert.equal(fastCo.isFree, false, 'a dual provider is not free-only');
+      assert.equal(fastCo.promptPerMillion, 3, 'paid pricing must survive the merge');
+      const freeCo = profile.endpoints.find((e) => e.providerName === 'FreeCo');
+      assert.equal(freeCo.isFree, true);
+      assert.equal(freeCo.promptPerMillion, 0);
+      assert.equal(profile.endpoints[0].providerName, 'FreeCo', 'free-capable hosts sort first');
+      assert.equal(profile.recommendations.cheapest, 'FreeCo', 'cheapest by effective (free-aware) cost');
       assert.equal(profile.recommendations.fastest, 'FastCo', 'fastest endpoint by latency');
-      assert.ok(Math.abs(profile.endpoints[0].promptPerMillion - 0.1) < 1e-9, 'per-token price must be converted to per-million');
+      assert.equal(profile.recommendations.freeCount, 2);
+      assert.equal(profile.recommendations.paidCount, 2);
       assert.equal(profile.summary.kind, 'model_profile');
       assert.ok(Array.isArray(profile.summary.nextSteps) && profile.summary.nextSteps.length > 0);
+
+      // The ":free" page keeps the free preference through prefill
+      const freeProfile = await resolveModelProfile({
+        url: 'https://openrouter.ai/acme/ultra-model:free',
+        config: {
+          providers: [{ id: 'prov-or', name: 'or-resolver', preset: 'openrouter', baseUrl: `${rmInfo.baseUrl.replace(/\/v1$/, '')}/api/v1`, apiKey: '', enabled: true }],
+          settings: { upstreamProxy: { enabled: false, url: '' } },
+        },
+      });
+      assert.equal(freeProfile.ok, true, freeProfile.error || 'free page must resolve');
+      assert.equal(freeProfile.requestedVariant, 'free');
+      const freeFields = [{ key: 'modelId', value: '' }, { key: 'isFree', value: false }, { key: 'promptPricePerMillion', value: 9 }, { key: 'completionPricePerMillion', value: 9 }];
+      applyProfilePrefill(freeFields, freeProfile.summary);
+      assert.equal(freeFields.find((f) => f.key === 'modelId').value, 'acme/ultra-model:free');
+      assert.equal(freeFields.find((f) => f.key === 'isFree').value, true);
+      assert.equal(freeFields.find((f) => f.key === 'promptPricePerMillion').value, 0);
+
+      // Host discovery for the base model must list the free providers too
+      const discovered = await discoverModelHosts(
+        { id: 'prov-or', name: 'or-resolver', preset: 'openrouter', baseUrl: `${rmInfo.baseUrl.replace(/\/v1$/, '')}/api/v1`, apiKey: '', enabled: true },
+        'acme/ultra-model',
+        4000
+      );
+      assert.equal(discovered.ok, true, 'discovery must succeed against the mock');
+      const byName = new Map(discovered.hosts.map((h) => [h.name, h]));
+      assert.equal(byName.size, 3, 'paid + free hosts merged by provider name');
+      assert.equal(byName.get('FreeCo').freeVariant, true);
+      assert.equal(byName.get('FreeCo').isFree, true);
+      assert.equal(byName.get('FastCo').freeVariant, true);
+      assert.equal(byName.get('FastCo').paidVariant, true);
     } finally {
       await resolverMock.stop();
     }
@@ -2371,6 +2511,197 @@ const stream = await openrouter.chat.send({
     const wizardJs = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
     assert.ok(indexHtml.includes('runCommandParse') && indexHtml.includes('openModelDirectory') && indexHtml.includes('cmdSubmitLabel'));
     assert.ok(wizardJs.includes('assistantMode') && wizardJs.includes('quickRegisterRelated') && wizardJs.includes('buildCmdPayload'));
+  });
+
+  await t.test('18. Playground probes for every routing level, read-only host records & per-host usage stats', async () => {
+    const env18 = createTempEnv();
+    const mock18 = createMockProviderServer({
+      name: 'or-mock-18',
+      expectedKeys: ['sk-or-valid-18'],
+      models: [
+        { id: 'z-ai/glm-5.3-flash', pricing: { prompt: '0.000001', completion: '0.000002' } },
+        { id: 'deepseek/deepseek-chat', pricing: { prompt: '0.000002', completion: '0.000004' } },
+      ],
+      modelEndpoints: {
+        'z-ai/glm-5.3-flash': [
+          { provider_name: 'DeepInfra', latency_last: 130, uptime_last_30m: 99.9, pricing: { prompt: '0.000001', completion: '0.000002' } },
+          { provider_name: 'Together', latency_last: 220, uptime_last_30m: 99.4, pricing: { prompt: '0.0000012', completion: '0.0000022' } },
+        ],
+      },
+    });
+    const orSrv18 = await mock18.start(0);
+    const appSrv18 = await startHttp(env18.app);
+    const hdr18 = { 'Content-Type': 'application/json', 'X-Master-Key': env18.masterKey };
+    const noAuthHdr = { 'Content-Type': 'application/json' };
+    const msg = [{ role: 'user', content: 'سلام، یک تست کوتاه' }];
+
+    const runProbe = async (payload, headers = hdr18) => {
+      const res = await fetch(`${appSrv18.baseUrl}/api/playground/run`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+      });
+      return { status: res.status, data: await res.json() };
+    };
+
+    try {
+      await fetch(`${appSrv18.baseUrl}/api/auth/setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+        body: JSON.stringify({
+          masterKey: env18.masterKey,
+          provider: {
+            preset: 'openrouter',
+            name: 'openrouter',
+            baseUrl: orSrv18.baseUrl,
+            apiKey: 'sk-or-valid-18',
+            supportsHostRouting: true,
+          },
+          assistantModel: 'openrouter/z-ai/glm-5.3-flash',
+        }),
+      });
+
+      const addModelRes = await fetch(`${appSrv18.baseUrl}/api/models`, {
+        method: 'POST',
+        headers: hdr18,
+        body: JSON.stringify({ modelId: 'z-ai/glm-5.3-flash', providerId: 'openrouter', discoverHosts: true }),
+      });
+      assert.equal(addModelRes.status, 201);
+      const curated = (await addModelRes.json()).model;
+      assert.ok(curated.id.startsWith('mdl_'), 'curated records use an internal id');
+      assert.equal(curated.modelId, 'z-ai/glm-5.3-flash', 'public model identifier must be kept for display');
+
+      const hosts = (await (await fetch(`${appSrv18.baseUrl}/api/hosts`, { headers: hdr18 })).json()).hosts;
+      const together = hosts.find((h) => h.name === 'Together');
+      assert.ok(together, 'discovered hosts must exist');
+
+      // Hosts are derived records: manual creation is gone, edits and sync remain.
+      const manualHost = await fetch(`${appSrv18.baseUrl}/api/hosts`, {
+        method: 'POST',
+        headers: hdr18,
+        body: JSON.stringify({ name: 'Hand Made Host' }),
+      });
+      assert.equal(manualHost.status, 404, 'manual host creation must no longer be routed');
+      assert.equal((await (await fetch(`${appSrv18.baseUrl}/api/hosts/sync`, { method: 'POST', headers: hdr18 })).json()).ok, true);
+
+      const stratRes = await fetch(`${appSrv18.baseUrl}/api/strategies`, {
+        method: 'POST',
+        headers: hdr18,
+        body: JSON.stringify({ name: 'pg-strategy', strategy: { type: 'ordered', models: ['openrouter/z-ai/glm-5.3-flash'] } }),
+      });
+      assert.equal(stratRes.status, 201);
+      const strategy = (await stratRes.json()).strategy;
+
+      const keyRes = await fetch(`${appSrv18.baseUrl}/api/keys`, {
+        method: 'POST',
+        headers: hdr18,
+        body: JSON.stringify({
+          name: 'pg-customer-key',
+          customerName: 'PG Corp',
+          strategy: { type: 'cheapest', models: ['openrouter/z-ai/glm-5.3-flash'], max_cost: 5, rpm: 120 },
+        }),
+      });
+      assert.equal(keyRes.status, 201);
+      const customerKey = (await keyRes.json()).key;
+      assert.ok(customerKey.token, 'admin sees the real token once');
+
+      const providers = (await (await fetch(`${appSrv18.baseUrl}/api/providers`, { headers: hdr18 })).json()).providers;
+      const orProv = providers.find((p) => p.name === 'openrouter');
+
+      // --- Validation ---
+      const unauth = await runProbe({ level: 'model', targetId: curated.id, messages: msg }, noAuthHdr);
+      assert.equal(unauth.status, 401, 'playground probe requires admin auth');
+
+      const noTarget = await runProbe({ level: 'model', messages: msg });
+      assert.equal(noTarget.status, 400);
+      assert.equal(noTarget.data.error.code, 'missing_target');
+
+      const emptyMsgs = await runProbe({ level: 'model', targetId: curated.id, messages: [{ role: 'user', content: '   ' }] });
+      assert.equal(emptyMsgs.status, 400);
+      assert.equal(emptyMsgs.data.error.code, 'empty_messages');
+
+      const badTarget = await runProbe({ level: 'model', targetId: 'mdl_missing', messages: msg });
+      assert.equal(badTarget.status, 400);
+      assert.equal(badTarget.data.error.code, 'probe_invalid');
+
+      const bogusLevel = await runProbe({ level: 'galaxy', targetId: curated.id, messages: msg });
+      assert.equal(bogusLevel.status, 400, 'an unknown level degrades to key + missing target, never a probe run');
+
+      // --- The five levels all route through the real selection pipeline ---
+      const levelRuns = {
+        key: { level: 'key', targetId: customerKey.id },
+        strategy: { level: 'strategy', targetId: strategy.id },
+        model: { level: 'model', targetId: curated.id },
+        provider: { level: 'provider', targetId: orProv.id, model: 'z-ai/glm-5.3-flash' },
+        host: { level: 'host', targetId: together.id, model: 'z-ai/glm-5.3-flash' },
+      };
+      for (const [level, payload] of Object.entries(levelRuns)) {
+        const run = await runProbe({ ...payload, messages: msg, maxTokens: 32 });
+        assert.equal(run.status, 200, `${level} level probe must succeed: ${JSON.stringify(run.data.error || {})}`);
+        assert.equal(run.data.ok, true);
+        assert.equal(run.data.level, level);
+        assert.ok(String(run.data.reply).length > 0, `${level} level must return model text`);
+        assert.equal(run.data.meta.model, 'z-ai/glm-5.3-flash');
+        assert.equal(run.data.meta.provider, 'openrouter');
+        assert.ok(run.data.usage, `${level} level must report token usage`);
+      }
+
+      // The host level pins the upstream host, which is what the host panel reports on.
+      const afterRuns = await (await fetch(`${appSrv18.baseUrl}/api/usage?days=30`, { headers: hdr18 })).json();
+      assert.ok(Array.isArray(afterRuns.hostStats), 'analytics must expose per-host statistics');
+      const togetherStat = afterRuns.hostStats.find((h) => h.host === 'Together');
+      assert.ok(togetherStat, 'the host-level probe must be attributed to its host');
+      assert.ok(togetherStat.requests >= 1);
+      assert.equal(togetherStat.successRate, 100);
+      assert.equal(typeof togetherStat.avgLatencyMs, 'number');
+      assert.ok(togetherStat.models.includes('z-ai/glm-5.3-flash'));
+      const sorted = afterRuns.hostStats.every((h, i, arr) => i === 0 || arr[i - 1].requests >= h.requests);
+      assert.ok(sorted, 'host stats are ordered by traffic');
+
+      // The host axis of the multi-axis report sees the same attribution.
+      const hostReport = await (await fetch(`${appSrv18.baseUrl}/api/usage/report?groupBy=host&host=Together`, { headers: hdr18 })).json();
+      assert.ok(hostReport.grouped.some((g) => g.axisValue === 'Together'));
+
+      // A blocked host cannot be probed.
+      const blockRes = await fetch(`${appSrv18.baseUrl}/api/hosts/${together.id}`, {
+        method: 'PATCH',
+        headers: hdr18,
+        body: JSON.stringify({ blocked: true }),
+      });
+      assert.equal(blockRes.status, 200);
+      const blockedRun = await runProbe({ level: 'host', targetId: together.id, model: 'z-ai/glm-5.3-flash', messages: msg });
+      assert.equal(blockedRun.status, 400);
+      assert.equal(blockedRun.data.error.code, 'probe_invalid');
+      await fetch(`${appSrv18.baseUrl}/api/hosts/${together.id}`, {
+        method: 'PATCH',
+        headers: hdr18,
+        body: JSON.stringify({ blocked: false }),
+      });
+
+      // A probe never burns the customer budget: the real key limits stay untouched.
+      const keyAfter = (await (await fetch(`${appSrv18.baseUrl}/api/keys`, { headers: hdr18 })).json()).keys.find((k) => k.id === customerKey.id);
+      assert.equal(keyAfter.strategy.max_cost, 5);
+      assert.equal(keyAfter.strategy.rpm, 120);
+
+      // --- Dashboard wiring ---
+      const indexHtml = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+      const appJs = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+      assert.ok(indexHtml.includes('addCuratedModel()'), 'the add-model dialog must be wired to its handler');
+      assert.ok(indexHtml.includes('x-show="addModelOpen"'), 'the add-model dialog markup must exist');
+      assert.ok(indexHtml.includes('modelLabel(m)'), 'model cards show the public model id');
+      assert.ok(indexHtml.includes('clearModelFilter()') && indexHtml.includes('modelCountLabel()'), 'a leftover filter must be visible and clearable');
+      assert.ok(indexHtml.includes('clearHostFilter()') && indexHtml.includes('hostCountLabel()'), 'the host list must expose its filter state');
+      assert.ok(indexHtml.includes('submitStrategyBuilder()') && indexHtml.includes('strategyBuilderSummary()'), 'the strategy builder must expose its submit footer');
+      assert.ok(indexHtml.includes('playgroundCanSend()') && indexHtml.includes('playgroundBlockReason()'), 'the send button must be level-aware instead of hard-disabled');
+      assert.ok(indexHtml.includes('openPlaygroundFor(') && appJs.includes('openPlaygroundFor(level'), 'entity cards must jump into the playground');
+      assert.ok(appJs.includes('playgroundSendViaProbe') && appJs.includes('/api/playground/run'));
+      assert.ok(appJs.includes('hostStatsFor(h)') && appJs.includes('loadHostStats'), 'the host panel renders usage statistics');
+      assert.ok(!indexHtml.includes('addStaticHost') && !appJs.includes('addStaticHost'), 'hosts are no longer manually creatable');
+    } finally {
+      await appSrv18.close();
+      await mock18.stop();
+      fs.rmSync(env18.dir, { recursive: true, force: true });
+    }
   });
 });
 

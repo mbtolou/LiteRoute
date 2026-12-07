@@ -1,3 +1,13 @@
+// Alpine writes any x-bind value that is not false/null straight to the
+// attribute, so an unset flag renders as disabled="undefined" and the button
+// it guards can never be clicked. Unset flags must therefore read as false.
+function createFlagStore() {
+  const flags = {};
+  return new Proxy(flags, {
+    get: (target, key) => (typeof key === 'string' && !(key in target) ? false : target[key]),
+  });
+}
+
 function liteRouteApp() {
   return {
     loading: true,
@@ -38,13 +48,14 @@ function liteRouteApp() {
       provider: null,
     },
 
-    busy: {},
+    busy: createFlagStore(),
     toasts: [],
     modal: { open: false, title: '', message: '', onConfirm: null },
     helpModalOpen: false,
     showSecrets: {
       provKey: false,
       editProvKey: false,
+      modelApiKey: false,
       usrPass: false,
     },
 
@@ -83,7 +94,7 @@ function liteRouteApp() {
       proxyMode: 'inherit',
       proxyUrl: '',
       providerStrategy: { type: 'ordered', rotateOn429: true, rotateOnAuthError: true },
-      hostRouting: { mode: 'auto', hostsText: '', ignoreText: '', sort: 'default', allowFallbacks: true },
+      hostRouting: { mode: 'auto', hostsText: '', ignoreText: '', hostKeysText: '', sort: 'default', allowFallbacks: true },
       apiPool: [],
       error: '',
     },
@@ -98,7 +109,8 @@ function liteRouteApp() {
     hostSearch: '',
     strategySearch: '',
     addModelOpen: false,
-    addHostOpen: false,
+    hostFilter: 'all',
+    hostSort: 'requests',
 
     modelForm: {
       modelId: '',
@@ -111,32 +123,28 @@ function liteRouteApp() {
       completionPricePerMillion: 0,
       hostRouting: { mode: 'auto', sort: 'default', hostsText: '', ignoreText: '', allowFallbacks: true },
       strategyType: 'ordered',
+      apiKey: '',
+      issueKey: false,
+      keyName: '',
+      keyCustomer: '',
     },
     editModelModal: {
       open: false,
       id: '',
       modelId: '',
       ownedBy: '',
+      apiKey: '',
       contextLength: 128000,
       modality: 'text->text',
       isFree: false,
       promptPricePerMillion: 0,
       completionPricePerMillion: 0,
-      hostRouting: { mode: 'auto', sort: 'default', hostsText: '', ignoreText: '', allowFallbacks: true },
+      hostRouting: { mode: 'auto', sort: 'default', hostsText: '', ignoreText: '', hostKeysText: '', allowFallbacks: true },
       strategyType: 'ordered',
       discoveredHosts: [],
       discovering: false,
       discoverMsg: '',
       busy: false,
-    },
-    hostForm: {
-      name: '',
-      preset: 'openrouter',
-      baseLatencyMs: 150,
-      uptimePct: 99.5,
-      preferred: false,
-      blocked: false,
-      supportedModelsText: '',
     },
     editHostModal: {
       open: false,
@@ -259,12 +267,13 @@ function liteRouteApp() {
       activeLevel: 'level1',
       name: '',
       type: 'cheapest',
+      apiKey: '',
       providerIds: [],
       apiSelections: [],
       modelSearch: '',
       availableModels: [],
       selectedModels: [],
-      hostRouting: { mode: 'auto', hostsText: '', ignoreText: '', sort: 'default', allowFallbacks: true },
+      hostRouting: { mode: 'auto', hostsText: '', ignoreText: '', hostKeysText: '', sort: 'default', allowFallbacks: true },
       modelStrategies: [],
       newRuleModel: '',
       max_cost: 0,
@@ -285,7 +294,7 @@ function liteRouteApp() {
     // Command wizard (منوی فرمان‌ها) — default mode of the assistant tab
     assistantMode: 'commands',
     cmd: {
-      step: 'input', // input | overview | done
+      step: 'input', // input | overview
       text: '',
       parsed: null,
       form: {},
@@ -297,7 +306,15 @@ function liteRouteApp() {
       guidance: null,
       guidanceBusy: false,
       guidanceError: '',
+      hostPlans: {},
+      hostKeys: {},
+      strategyPlan: '',
+      freePreferred: false,
+      genKey: false,
+      genKeyName: '',
     },
+    // Virtual key created by the wizard (shown with full token + copy)
+    generatedKey: { open: false, token: '', name: '', hint: '' },
     // Model directory (دایرکتوری مدل): hosts + LiteRoute providers + similar models
     modelDir: {
       open: false,
@@ -311,6 +328,23 @@ function liteRouteApp() {
 
     snippetKeyId: '',
     snippets: { python: '', javascript: '', curl: '', curlStream: '' },
+
+    playground: {
+      level: 'key',
+      targetId: '',
+      keyId: '',
+      model: '',
+      system: '',
+      prompt: 'سلام! در یک جمله خودت را معرفی کن.',
+      stream: false,
+      maxTokens: 256,
+      temperature: 0.7,
+      busy: false,
+      output: '',
+      meta: '',
+      error: '',
+      via: '',
+    },
 
     settingsSearch: '',
     settingsCategory: 'all',
@@ -560,6 +594,16 @@ function liteRouteApp() {
       }
     },
 
+    // A host is not an independent entity: its full statistics live in the
+    // usage report, filtered to that host.
+    openUsageForHost(name) {
+      this.reportFilters.groupBy = 'host';
+      this.reportFilters.host = String(name || '');
+      this.reportFilters.days = this.usageDays || 30;
+      this.switchTab('usage');
+      this.loadAxisReport().catch(() => {});
+    },
+
     switchTab(tab) {
       this.activeTab = tab;
       this.sidebarOpen = false;
@@ -574,6 +618,8 @@ function liteRouteApp() {
         }
       } else if (tab === 'snippets') {
         this.loadSnippets();
+      } else if (tab === 'hosts') {
+        this.loadHostStats();
       } else if (tab === 'monitor') {
         this.refreshMonitor();
       } else if (tab === 'settings' && this.isAdmin) {
@@ -592,11 +638,26 @@ function liteRouteApp() {
     },
 
     async copyText(text, successMsg = 'کپی شد') {
+      const val = String(text ?? '');
       try {
-        await navigator.clipboard.writeText(text);
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(val);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = val;
+          ta.setAttribute('readonly', '');
+          ta.style.position = 'fixed';
+          ta.style.top = '-1000px';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          const ok = document.execCommand('copy');
+          document.body.removeChild(ta);
+          if (!ok) throw new Error('execCommand failed');
+        }
         this.toast(successMsg, 'success');
       } catch {
-        this.toast('دسترسی به کلیپ‌بورد امکان‌پذیر نیست', 'error');
+        this.toast('دسترسی به کلیپ‌بورد امکان‌پذیر نیست؛ متن را دستی انتخاب و کپی کنید.', 'error');
       }
     },
 
@@ -1086,6 +1147,9 @@ function liteRouteApp() {
           ignoreText: Array.isArray(hr.ignore) ? hr.ignore.join(', ') : '',
           sort: hr.sort || 'default',
           allowFallbacks: hr.allowFallbacks !== false,
+          hostKeysText: hr.hostKeys && Object.keys(hr.hostKeys).length
+            ? Object.entries(hr.hostKeys).map(([h, v]) => `${h}: ${v}`).join('\n')
+            : '',
         },
         apiPool: pool,
         error: prov.lastError || '',
@@ -1148,6 +1212,7 @@ function liteRouteApp() {
             ignore: splitList(this.editProviderModal.hostRouting.ignoreText),
             sort: this.editProviderModal.hostRouting.sort || 'default',
             allowFallbacks: this.editProviderModal.hostRouting.allowFallbacks !== false,
+            hostKeys: this.parseHostKeysText(this.editProviderModal.hostRouting.hostKeysText),
           },
           apiPool: serializedPool,
           retest: true,
@@ -1247,7 +1312,8 @@ function liteRouteApp() {
         modelSearch: '',
         availableModels: models,
         selectedModels: selected.length > 0 ? models.slice(0, 40).map((m) => m.fullId) : [],
-        hostRouting: { mode: 'auto', hostsText: '', ignoreText: '', sort: 'default', allowFallbacks: true },
+        hostRouting: { mode: 'auto', hostsText: '', ignoreText: '', sort: 'default', allowFallbacks: true, hostKeysText: '' },
+        apiKey: '',
         modelStrategies: [],
         newRuleModel: '',
         max_cost: 0,
@@ -1284,6 +1350,9 @@ function liteRouteApp() {
             ignoreText: Array.isArray(r.hostRouting?.ignore) ? r.hostRouting.ignore.join(', ') : '',
             hostSort: r.hostRouting?.sort || 'default',
             allowFallbacks: r.hostRouting?.allowFallbacks !== false,
+            hostKeysText: r.hostRouting?.hostKeys && Object.keys(r.hostRouting.hostKeys).length
+              ? Object.entries(r.hostRouting.hostKeys).map(([h, v]) => `${h}: ${v}`).join('\n')
+              : '',
             discoveredHosts: [],
             discoveredProviders: this.matchingLiteRouteApisForPattern(r.modelPattern || ''),
             discovering: false,
@@ -1308,7 +1377,11 @@ function liteRouteApp() {
           ignoreText: Array.isArray(hr.ignore) ? hr.ignore.join(', ') : '',
           sort: hr.sort || 'default',
           allowFallbacks: hr.allowFallbacks !== false,
+          hostKeysText: hr.hostKeys && Object.keys(hr.hostKeys).length
+            ? Object.entries(hr.hostKeys).map(([h, v]) => `${h}: ${v}`).join('\n')
+            : '',
         },
+        apiKey: st.apiKey || '',
         modelStrategies: rules,
         newRuleModel: '',
         max_cost: Number(st.max_cost) || 0,
@@ -1427,6 +1500,7 @@ function liteRouteApp() {
         hostMode: 'auto',
         hostsText: '',
         ignoreText: '',
+        hostKeysText: '',
         hostSort: 'default',
         allowFallbacks: true,
         discoveredHosts: [],
@@ -1513,6 +1587,18 @@ function liteRouteApp() {
       rule.hostsText = list.join(', ');
     },
 
+    strategyBuilderSummary() {
+      const s = this.strategyModal;
+      const parts = [
+        `${(s.providerIds || []).length} Provider`,
+        `${(s.apiSelections || []).length} API`,
+        `${(s.selectedModels || []).length} مدل`,
+        `${(s.modelStrategies || []).length} قانون میزبان`,
+      ];
+      const prefix = s.editingKeyId ? 'ویرایش: ' : 'خواهد شد: ';
+      return prefix + parts.join(' • ');
+    },
+
     async submitStrategyBuilder() {
       this.busy.strategyBuilder = true;
       try {
@@ -1521,6 +1607,8 @@ function liteRouteApp() {
             .split(/[\n,]/)
             .map((s) => s.trim())
             .filter(Boolean);
+
+        const parseHostKeysText = (txt) => this.parseHostKeysText(txt);
 
         const serializedRules = (this.strategyModal.modelStrategies || [])
           .filter((r) => String(r.modelPattern || '').trim())
@@ -1534,6 +1622,7 @@ function liteRouteApp() {
               ignore: splitList(r.ignoreText),
               sort: r.hostSort || 'default',
               allowFallbacks: r.allowFallbacks !== false,
+              hostKeys: parseHostKeysText(r.hostKeysText),
             },
           }));
 
@@ -1548,7 +1637,9 @@ function liteRouteApp() {
             ignore: splitList(this.strategyModal.hostRouting?.ignoreText),
             sort: this.strategyModal.hostRouting?.sort || 'default',
             allowFallbacks: this.strategyModal.hostRouting?.allowFallbacks !== false,
+            hostKeys: parseHostKeysText(this.strategyModal.hostRouting?.hostKeysText),
           },
+          apiKey: String(this.strategyModal.apiKey || '').trim(),
           modelStrategies: serializedRules,
           max_cost: Number(this.strategyModal.max_cost) || 0,
           max_tokens_daily: Number(this.strategyModal.max_tokens_daily) || 0,
@@ -1558,6 +1649,7 @@ function liteRouteApp() {
           ignore_client_model: this.strategyModal.ignore_client_model,
         };
 
+        let issuedToken = '';
         if (this.strategyModal.editingKeyId) {
           await this.apiFetch(`/api/keys/${this.strategyModal.editingKeyId}`, {
             method: 'PATCH',
@@ -1568,13 +1660,14 @@ function liteRouteApp() {
           });
           this.toast('استراتژی ۳ سطحی با موفقیت بروزرسانی شد');
         } else {
-          await this.apiFetch('/api/keys', {
+          const res = await this.apiFetch('/api/keys', {
             method: 'POST',
             body: JSON.stringify({
               name: this.strategyModal.name,
               strategy: strategyPayload,
             }),
           });
+          issuedToken = res.key?.token || '';
           this.toast('استراتژی ۳ سطحی ساخته شد و در بخش استراتژی‌ها قابل مشاهده است');
         }
 
@@ -1582,6 +1675,14 @@ function liteRouteApp() {
         this.selectedProviderIds = [];
         await this.loadState();
         this.switchTab('keys');
+        if (issuedToken) {
+          this.generatedKey = {
+            open: true,
+            token: issuedToken,
+            name: this.strategyModal.name || 'کلید استراتژی',
+            hint: 'این کلید را برای مشتری نگه دارید — تنها یک‌بار نمایش داده می‌شود',
+          };
+        }
       } catch (err) {
         this.toast(err.message, 'error');
       } finally {
@@ -1922,6 +2023,161 @@ function liteRouteApp() {
       this.cmd.guidance = null;
       this.cmd.guidanceBusy = false;
       this.cmd.guidanceError = '';
+      this.cmd.hostPlans = {};
+      this.cmd.hostKeys = {};
+      this.cmd.strategyPlan = '';
+      this.cmd.freePreferred = false;
+      this.cmd.genKey = false;
+      this.cmd.genKeyName = '';
+    },
+
+    // Host-plan / host-key columns of the wizard hosts table (host = upstream provider name)
+    providerForHost(hostName) {
+      return String(hostName || '').trim();
+    },
+
+    // Host include/exclude checkbox (strategy itself is provider-level now, see cmd.strategyPlan).
+    cmdHostIncluded(hostName) {
+      return this.cmd.hostPlans?.[this.providerForHost(hostName)] !== 'off';
+    },
+
+    setCmdHostIncluded(hostName, included) {
+      const name = this.providerForHost(hostName);
+      if (!name) return;
+      if (included) delete this.cmd.hostPlans[name];
+      else this.cmd.hostPlans[name] = 'off';
+      this.syncCmdFreeSlug();
+    },
+
+    // Hosts of the resolved model split by what they can serve: a provider can be
+    // both free (under the ":free" slug) and paid, so the counters may overlap.
+    cmdHostCounts() {
+      const eps = this.cmdProfileEndpoints();
+      const free = eps.filter((e) => e.freeVariant).length;
+      const paid = eps.filter((e) => e.paidVariant).length;
+      return { free, paid, total: eps.length, mixed: free > 0 && paid > 0 };
+    },
+
+    // A model page addressed as ":free" means free routing — keep only the hosts
+    // that can serve it free, but leave the rest visible so the user can switch back.
+    cmdApplyFreeDefaults() {
+      const profile = this.cmd.profile;
+      if (!profile || profile.requestedVariant !== 'free') return;
+      if (!this.cmdProfileEndpoints().some((e) => e.freeVariant)) return;
+      const plans = {};
+      for (const ep of this.cmdProfileEndpoints()) {
+        const name = this.providerForHost(ep.providerName);
+        if (name && !ep.freeVariant) plans[name] = 'off';
+      }
+      this.cmd.hostPlans = plans;
+      this.cmd.freePreferred = true;
+      if (!this.cmd.strategyPlan) this.cmd.strategyPlan = 'free_first';
+      this.syncCmdFreeSlug();
+    },
+
+    cmdSelectFreeHostsOnly() {
+      const plans = {};
+      for (const ep of this.cmdProfileEndpoints()) {
+        const name = this.providerForHost(ep.providerName);
+        if (name && !ep.freeVariant) plans[name] = 'off';
+      }
+      this.cmd.hostPlans = plans;
+      this.cmd.strategyPlan = 'free_first';
+      this.cmd.freePreferred = true;
+      this.syncCmdFreeSlug();
+    },
+
+    cmdSelectAllHosts() {
+      this.cmd.hostPlans = {};
+      if (this.cmd.strategyPlan === 'free_first') this.cmd.strategyPlan = 'cheapest';
+      this.cmd.freePreferred = false;
+      this.syncCmdFreeSlug();
+    },
+
+    onCmdStrategyPlanChange() {
+      this.cmd.freePreferred = this.cmd.strategyPlan === 'free_first';
+      if (this.cmd.freePreferred && this.cmdHostCounts().mixed) this.cmdSelectFreeHostsOnly();
+      else this.syncCmdFreeSlug();
+    },
+
+    // Keep the registered model identity honest: ":free" only while the user wants
+    // free routing and every selected host can serve it; otherwise the priced slug.
+    syncCmdFreeSlug() {
+      if (this.cmd.parsed?.intent !== 'model') return;
+      const eps = this.cmdProfileEndpoints();
+      if (!eps.some((e) => e.freeVariant)) return;
+      const base = String(this.cmd.form.modelId || '').replace(/:free$/i, '');
+      if (!base) return;
+      const included = eps.filter((e) => this.cmdHostIncluded(e.providerName));
+      if (included.length === 0) return;
+      const freeOnly = Boolean(this.cmd.freePreferred) && included.every((e) => e.freeVariant);
+      this.cmd.form.modelId = freeOnly ? `${base}:free` : base;
+      this.cmd.form.isFree = freeOnly;
+      if (freeOnly) {
+        this.cmd.form.promptPricePerMillion = 0;
+        this.cmd.form.completionPricePerMillion = 0;
+      } else {
+        const priced = included
+          .filter((e) => e.paidVariant && (e.promptPerMillion !== null || e.completionPerMillion !== null))
+          .sort((a, b) => (a.promptPerMillion ?? 0) + (a.completionPerMillion ?? 0) - ((b.promptPerMillion ?? 0) + (b.completionPerMillion ?? 0)))[0];
+        if (priced) {
+          this.cmd.form.promptPricePerMillion = priced.promptPerMillion ?? 0;
+          this.cmd.form.completionPricePerMillion = priced.completionPerMillion ?? 0;
+        }
+      }
+    },
+
+    cmdHostKeyValue(hostName) {
+      return this.cmd.hostKeys?.[this.providerForHost(hostName)] || '';
+    },
+
+    // "host: key" lines → { host: key } map (used for per-host API keys)
+    parseHostKeysText(txt) {
+      const out = {};
+      for (const line of String(txt || '').split(/\n/)) {
+        const idx = line.indexOf(':');
+        if (idx === -1) continue;
+        const host = line.slice(0, idx).trim();
+        const key = line.slice(idx + 1).trim();
+        if (host && key) out[host] = key;
+      }
+      return out;
+    },
+
+    setCmdHostKey(hostName, value) {
+      const name = this.providerForHost(hostName);
+      if (!name) return;
+      const val = String(value || '').trim();
+      if (val.includes('••••')) return; // masked round-trip never overwrites a real key
+      if (!val) delete this.cmd.hostKeys[name];
+      else this.cmd.hostKeys[name] = val;
+    },
+
+    cmdHostRoutingFromTable() {
+      const plans = { ...(this.cmd.hostPlans || {}) };
+      const keys = { ...(this.cmd.hostKeys || {}) };
+      const all = this.cmdProfileEndpoints().map((ep) => this.providerForHost(ep.providerName)).filter(Boolean);
+      const keep = all.filter((h) => plans[h] !== 'off');
+      const dropped = all.filter((h) => plans[h] === 'off');
+      const strategy = this.cmd.strategyPlan || '';
+      const sortMap = { cheapest: 'price', free_first: 'price', latency_first: 'latency', quality_first: 'throughput' };
+      const routing = {};
+      // Strategy lives at the provider (hostRouting) level, not per host.
+      if (strategy === 'ordered' && keep.length > 0) {
+        routing.mode = 'order';
+        routing.hosts = keep;
+      } else if (sortMap[strategy]) {
+        routing.sort = sortMap[strategy];
+      }
+      if (dropped.length > 0) {
+        routing.ignore = dropped;
+        if (strategy !== 'ordered' && keep.length > 0) {
+          routing.mode = 'only';
+          routing.hosts = keep;
+        }
+      }
+      if (Object.keys(keys).length > 0) routing.hostKeys = keys;
+      return routing;
     },
 
     cmdVisibleFields() {
@@ -1961,7 +2217,7 @@ function liteRouteApp() {
     },
 
     cmdProfileEndpoints() {
-      return (this.cmd.profile?.endpoints || []).slice(0, 16);
+      return this.cmd.profile?.endpoints || [];
     },
 
     cmdApplyGuidance() {
@@ -1972,6 +2228,9 @@ function liteRouteApp() {
         if (f && value !== undefined) this.cmd.form[key] = value;
       };
       if (g.recommended_strategy) setIfField('strategyType', g.recommended_strategy);
+      if (['cheapest', 'free_first', 'latency_first', 'quality_first', 'ordered'].includes(g.recommended_strategy)) {
+        this.cmd.strategyPlan = g.recommended_strategy;
+      }
       for (const step of g.steps || []) {
         for (const [k, v] of Object.entries(step.field_updates || {})) setIfField(k, v);
       }
@@ -2018,6 +2277,7 @@ function liteRouteApp() {
         this.cmd.form = form;
         this.cmd.showAdvanced = false;
         this.cmd.profile = parsed.profile || null;
+        this.cmdApplyFreeDefaults();
         this.cmd.guidance = parsed.guidance || null;
         this.cmd.step = 'overview';
         this.cmd.busy = false;
@@ -2045,6 +2305,9 @@ function liteRouteApp() {
           const recStrategy = g.guidance.recommended_strategy;
           if (recStrategy && (this.cmd.parsed?.fields || []).some((f) => f.key === 'strategyType')) {
             this.cmd.form.strategyType = recStrategy;
+          }
+          if (['cheapest', 'free_first', 'latency_first', 'quality_first', 'ordered'].includes(recStrategy)) {
+            this.cmd.strategyPlan = recStrategy;
           }
         } else if (g?.error) {
           this.cmd.guidanceError = g.error;
@@ -2095,6 +2358,7 @@ function liteRouteApp() {
             completionPricePerMillion: Number(f.completionPricePerMillion) || 0,
             modality: f.modality || 'text->text',
             strategyType: f.strategyType || 'ordered',
+            hostRouting: this.cmdHostRoutingFromTable(),
             discoverHosts: f.discoverHosts !== false,
           },
           successTab: 'models',
@@ -2153,27 +2417,60 @@ function liteRouteApp() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(target.body),
         });
-        const identity = this.cmd.parsed?.identity || {};
-        this.cmd.success = {
-          title: this.cmd.parsed?.title || 'فرمان اجرا شد',
-          identity: `${identity.label || ''}: ${identity.value || ''}`.trim(),
-          tab: target.successTab,
-          detail:
-            this.cmd.parsed?.intent === 'model'
-              ? `${(res.discoveredHosts || []).length} میزبان بالادست کشف شد.`
-              : this.cmd.parsed?.intent === 'provider'
-                ? res.probeOk === false
-                  ? 'ثبت شد اما تست اتصال ناموفق بود — کلید/پروکسی را بررسی کنید.'
-                  : 'ثبت و تست اتصال با موفقیت انجام شد.'
-                : '',
-        };
-        this.cmd.step = 'done';
+        const detail =
+          this.cmd.parsed?.intent === 'model'
+            ? `${(res.discoveredHosts || []).length} میزبان بالادست کشف شد.`
+            : this.cmd.parsed?.intent === 'provider'
+              ? res.probeOk === false
+                ? 'ثبت شد اما تست اتصال ناموفق بود — کلید/پروکسی را بررسی کنید.'
+                : 'ثبت و تست اتصال با موفقیت انجام شد.'
+              : 'عملیات با موفقیت انجام شد.';
+        let wizardKeyOk = false;
+        if (this.cmd.genKey && ['model', 'provider', 'strategy'].includes(this.cmd.parsed?.intent)) {
+          try {
+            wizardKeyOk = Boolean(await this.createWizardKey(this.cmd.parsed.intent, res));
+          } catch (kerr) {
+            this.toast(`کلید مجازی ساخته نشد: ${kerr.message || 'خطا'}`, 'error');
+          }
+        }
+        this.cmdReset();
         await this.loadState();
+        this.switchTab(target.successTab);
+        this.toast(wizardKeyOk ? `${detail} کلید مجازی آمادهٔ کپی است.` : detail, res?.probeOk === false ? 'warning' : 'success');
       } catch (err) {
         this.cmd.error = err.message || 'خطا در اجرای فرمان.';
       } finally {
         this.cmd.busy = false;
       }
+    },
+
+    // Creates a customer virtual key bound to the resource just registered by the
+    // wizard, then opens the reveal modal with the full token.
+    async createWizardKey(intent, res) {
+      const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+      const identity =
+        intent === 'model' ? res?.model?.modelId : intent === 'provider' ? res?.provider?.name : res?.strategy?.name;
+      const name = clean(this.cmd.genKeyName) || (identity ? `${clean(identity)} — کلید مشتری` : `کلید مشتری ${new Date().toLocaleDateString('fa-IR')}`);
+      const body = { name };
+      let hint = '';
+      if (intent === 'strategy' && res?.strategy?.id) {
+        body.strategyId = res.strategy.id;
+        hint = `به استراتژی «${clean(res.strategy.name)}» وصل است و با آن به‌روزرسانی می‌شود.`;
+      } else if (intent === 'model') {
+        const plans = ['cheapest', 'free_first', 'latency_first', 'quality_first', 'ordered'];
+        const type = plans.includes(this.cmd.strategyPlan) ? this.cmd.strategyPlan : 'cheapest';
+        body.strategy = { type, models: res?.model?.modelId ? [res.model.modelId] : [] };
+        hint = `محدود به مدل ${clean(res?.model?.modelId) || '—'} با استراتژی ${type}.`;
+      } else {
+        body.strategy = { type: 'cheapest', providerIds: res?.provider?.id ? [res.provider.id] : [] };
+        hint = `مسیر درخواست‌ها از طریق سرویس‌دهندهٔ «${clean(res?.provider?.name) || '—'}».`;
+      }
+      const keyRes = await this.apiFetch('/api/keys', { method: 'POST', body: JSON.stringify(body) });
+      if (keyRes?.key?.token) {
+        this.generatedKey = { open: true, token: keyRes.key.token, name: keyRes.key.name || name, hint };
+        return keyRes.key.token;
+      }
+      return null;
     },
 
     // ---------- Model directory (دایرکتوری مدل) ----------
@@ -2736,6 +3033,16 @@ function liteRouteApp() {
       }
     },
 
+    // The hosts panel needs analytics for its per-host statistics, without
+    // touching the chart canvases of the usage tab.
+    async loadHostStats() {
+      try {
+        this.analytics = await this.apiFetch(`/api/usage?days=${this.usageDays || 30}`);
+      } catch {
+        /* the panel simply shows no statistics */
+      }
+    },
+
     sortBreakdown(col) {
       if (col) {
         if (this.sortCol === col) {
@@ -2994,6 +3301,325 @@ function liteRouteApp() {
       } catch (err) {
         this.toast(err.message, 'error');
       }
+    },
+
+    // --- Playground (محیط آزمایش) ---
+    playgroundLevels() {
+      return [
+        { value: 'key', label: 'کلید مجازی (مسیر واقعی مشتری)', hint: 'درخواست دقیقاً مثل مشتری با Authorization: Bearer sk-lr-... به /v1/chat/completions می‌رود؛ احراز هویت، بودجه و استراتژی کلید همزمان تست می‌شود.' },
+        { value: 'strategy', label: 'استراتژی (سطح ۲)', hint: 'استراتژی انتخابی (با زمان‌بندی و زنجیرهٔ جایگزین) روی کلید آزمایش بارگذاری می‌شود.' },
+        { value: 'model', label: 'مدل منتخب (سطح ۳)', hint: 'همان مدل با میزبان‌ها و کلیدهای تعریف‌شده در رکورد مدل اجباری می‌شود.' },
+        { value: 'provider', label: 'Provider (سطح ۱)', hint: 'فقط سرویس‌دهندهٔ انتخابی در استخر قرار می‌گیرد؛ مدل را می‌توانید مشخص کنید.' },
+        { value: 'host', label: 'خدمات‌دهندهٔ بالادست (Host)', hint: 'میزبان انتخابی به‌صورت «only» پین می‌شود تا همان دیتاسنتر پاسخ دهد.' },
+      ];
+    },
+
+    playgroundLevelInfo() {
+      return this.playgroundLevels().find((l) => l.value === this.playground.level) || this.playgroundLevels()[0];
+    },
+
+    playgroundTargets() {
+      const lv = this.playground.level;
+      if (lv === 'strategy') {
+        return (this.strategies || []).map((s) => ({
+          value: s.id,
+          label: `${s.name} (${s.strategy?.type || '-'})${s.enabled === false ? ' — غیرفعال' : ''}`,
+        }));
+      }
+      if (lv === 'model') {
+        return (this.curatedModels || []).map((m) => ({
+          value: m.id,
+          label: `${m.modelId || m.id}${m.isFree ? ' — رایگان' : ''}`,
+        }));
+      }
+      if (lv === 'provider') {
+        return (this.providers || []).map((p) => ({
+          value: p.id,
+          label: `${p.name}${p.enabled === false ? ' — غیرفعال' : ''} (${(p.models || []).length} مدل)`,
+        }));
+      }
+      if (lv === 'host') {
+        return (this.staticHosts || []).map((h) => ({
+          value: h.id,
+          label: `${h.name}${h.blocked ? ' — مسدود' : ''}${this.hostHasFreeVariant(h) ? ' — رایگان' : ''}`,
+        }));
+      }
+      return (this.keys || []).map((k) => ({
+        value: k.id,
+        label: `${k.name} (${k.strategy?.type || '-'})${k.enabled === false ? ' — غیرفعال' : ''}`,
+      }));
+    },
+
+    playgroundTargetLabel() {
+      const found = this.playgroundTargets().find((t) => t.value === this.playground.targetId);
+      return found ? found.label : '';
+    },
+
+    // The model of a model-level probe is fixed by the record itself.
+    playgroundModelLocked() {
+      return this.playground.level === 'model';
+    },
+
+    // Client-side streaming only exists on the real /v1 path.
+    playgroundSupportsStream() {
+      return this.playground.level === 'key';
+    },
+
+    playgroundCanSend() {
+      const pg = this.playground;
+      if (pg.busy) return false;
+      if (!String(pg.prompt || '').trim()) return false;
+      return Boolean(pg.level === 'key' ? pg.keyId : pg.targetId);
+    },
+
+    playgroundBlockReason() {
+      const pg = this.playground;
+      if (pg.level === 'key' && (this.keys || []).length === 0) return 'هنوز هیچ کلید مجازی ندارید؛ با دکمهٔ پایین یک کلید آزمایشی بسازید.';
+      if (pg.level === 'key' && !pg.keyId) return 'برای این سطح یک کلید مجازی انتخاب کنید.';
+      if (pg.level !== 'key' && !pg.targetId) return 'هدف این سطح را انتخاب کنید.';
+      if (!String(pg.prompt || '').trim()) return 'متن پیام کاربر را بنویسید.';
+      return '';
+    },
+
+    setPlaygroundLevel(level) {
+      this.playground.level = level;
+      const targets = this.playgroundTargets();
+      if (!targets.some((t) => t.value === this.playground.targetId)) {
+        this.playground.targetId = targets[0]?.value || '';
+      }
+      if (level === 'key') this.playground.keyId = this.playground.targetId || this.playground.keyId;
+      this.playground.error = '';
+    },
+
+    // Every entity gets an "آزمایش" action that lands here pre-selected.
+    openPlaygroundFor(level, id, extra = {}) {
+      const pg = this.playground;
+      pg.level = level;
+      pg.targetId = id || '';
+      if (level === 'key') pg.keyId = id || pg.keyId;
+      if (extra.model !== undefined) pg.model = extra.model;
+      if (extra.system !== undefined) pg.system = extra.system;
+      pg.output = '';
+      pg.meta = '';
+      pg.error = '';
+      pg.via = '';
+      this.switchTab('playground');
+      const targets = this.playgroundTargets();
+      if (pg.targetId && !targets.some((t) => t.value === pg.targetId)) {
+        this.toast('هدف انتخابی در فهرست نیست؛ ابتدا وضعیت را بروزرسانی کنید.', 'warning');
+      }
+      this.$nextTick(() => {
+        const el = document.getElementById('pg-prompt');
+        if (el) el.focus();
+      });
+    },
+
+    async createPlaygroundTestKey() {
+      try {
+        const res = await this.apiFetch('/api/keys', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: 'کلید آزمایشی Playground',
+            strategy: { type: 'cheapest', models: [], rpm: 30, max_cost: 1 },
+          }),
+        });
+        await this.loadState();
+        if (res.key?.id) {
+          this.playground.level = 'key';
+          this.playground.keyId = res.key.id;
+          this.playground.targetId = res.key.id;
+          this.generatedKey = {
+            open: true,
+            token: res.key.token || '',
+            name: res.key.name || 'کلید آزمایشی Playground',
+            hint: 'برای تست در محیط آزمایش ساخته شد',
+          };
+        }
+        this.toast('کلید آزمایشی ساخته و در محیط آزمایش انتخاب شد');
+      } catch (err) {
+        this.toast(err.message, 'error');
+      }
+    },
+
+    playgroundModels() {
+      const out = [];
+      for (const p of this.providers || []) {
+        if (p.enabled === false) continue;
+        for (const m of p.models || []) {
+          out.push({ fullId: `${p.name}/${m.id}`, isFree: Boolean(m.isFree) });
+        }
+      }
+      for (const rec of this.curatedModels || []) {
+        const fullId = rec.modelId;
+        if (fullId && !out.some((o) => o.fullId === fullId)) {
+          out.push({ fullId, isFree: Boolean(rec.isFree) });
+        }
+      }
+      return out.slice(0, 800);
+    },
+
+    buildPlaygroundMessages() {
+      const pg = this.playground;
+      const messages = [];
+      if (String(pg.system || '').trim()) messages.push({ role: 'system', content: String(pg.system).trim() });
+      messages.push({ role: 'user', content: String(pg.prompt || '').trim() });
+      return messages;
+    },
+
+    async playgroundSend() {
+      const pg = this.playground;
+      if (!String(pg.prompt || '').trim()) {
+        this.toast('متن پیام را بنویسید.', 'warning');
+        return;
+      }
+      if (pg.level === 'key') return this.playgroundSendViaClient();
+      return this.playgroundSendViaProbe();
+    },
+
+    async playgroundSendViaClient() {
+      const pg = this.playground;
+      const key = (this.keys || []).find((k) => k.id === pg.keyId);
+      if (!key) {
+        this.toast('کلید مجازی انتخابی یافت نشد.', 'warning');
+        return;
+      }
+      if (!key.token || String(key.token).includes('•')) {
+        this.toast('توکن کلید مجازی در دسترس نیست (نقش شما آن را نمایش نمی‌دهد).', 'warning');
+        return;
+      }
+      if (key.enabled === false) {
+        this.toast('این کلید مجازی غیرفعال است.', 'warning');
+        return;
+      }
+      const body = {
+        model: String(pg.model || '').trim() || 'auto',
+        messages: this.buildPlaygroundMessages(),
+        stream: Boolean(pg.stream) && this.playgroundSupportsStream(),
+      };
+      const maxTokens = Number(pg.maxTokens);
+      if (Number.isFinite(maxTokens) && maxTokens > 0) body.max_tokens = Math.min(8192, Math.floor(maxTokens));
+      const temperature = Number(pg.temperature);
+      if (Number.isFinite(temperature)) body.temperature = temperature;
+
+      pg.busy = true;
+      pg.error = '';
+      pg.output = '';
+      pg.meta = '';
+      pg.via = `/v1/chat/completions · ${key.name}`;
+      try {
+        const res = await fetch('/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key.token}` },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+          let msg = `HTTP ${res.status}`;
+          try {
+            const errData = await res.json();
+            msg = errData?.error?.message || msg;
+          } catch {}
+          throw new Error(msg);
+        }
+        if (body.stream && res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let finished = false;
+          while (!finished) {
+            const { value, done } = await reader.read();
+            finished = done;
+            if (value) buffer += decoder.decode(value, { stream: !done });
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() || '';
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data:')) continue;
+              const payload = trimmed.slice(5).trim();
+              if (!payload || payload === '[DONE]') continue;
+              try {
+                const chunk = JSON.parse(payload);
+                const delta = chunk?.choices?.[0]?.delta?.content ?? chunk?.choices?.[0]?.text ?? '';
+                if (delta) pg.output += delta;
+                const hdrProvider = chunk?.provider || chunk?.choices?.[0]?.provider || '';
+                if (hdrProvider || chunk?.model) {
+                  pg.meta = `${hdrProvider}${chunk?.model ? ' · ' + chunk.model : ''}`.trim();
+                }
+              } catch {}
+            }
+          }
+        } else {
+          const data = await res.json();
+          pg.output = data?.choices?.[0]?.message?.content ?? JSON.stringify(data, null, 2);
+          const metaBits = [];
+          const provider = res.headers.get('X-LiteRoute-Provider');
+          const api = res.headers.get('X-LiteRoute-Api');
+          const model = res.headers.get('X-LiteRoute-Model');
+          const latency = res.headers.get('X-LiteRoute-Latency-Ms');
+          const attempts = res.headers.get('X-LiteRoute-Attempts');
+          const strategy = res.headers.get('x-literoute-strategy');
+          if (provider) metaBits.push(provider);
+          if (api && api !== 'primary') metaBits.push(api);
+          if (model) metaBits.push(model);
+          if (latency) metaBits.push(`${latency}ms`);
+          if (attempts && attempts !== '1') metaBits.push(`${attempts} تلاش`);
+          if (strategy) metaBits.push(strategy);
+          pg.meta = metaBits.join(' · ');
+        }
+      } catch (err) {
+        pg.error = err.message || 'خطا در ارسال درخواست.';
+      } finally {
+        pg.busy = false;
+        this.refreshMonitor?.();
+      }
+    },
+
+    async playgroundSendViaProbe() {
+      const pg = this.playground;
+      if (!pg.targetId) {
+        this.toast('هدف سطح انتخابی را مشخص کنید.', 'warning');
+        return;
+      }
+      pg.busy = true;
+      pg.error = '';
+      pg.output = '';
+      pg.meta = '';
+      pg.via = `${this.playgroundLevelInfo().label} · ${this.playgroundTargetLabel()}`;
+      try {
+        const res = await this.apiFetch('/api/playground/run', {
+          method: 'POST',
+          body: JSON.stringify({
+            level: pg.level,
+            targetId: pg.targetId,
+            keyId: pg.keyId || '',
+            model: String(pg.model || '').trim(),
+            messages: this.buildPlaygroundMessages(),
+            maxTokens: Number(pg.maxTokens) || 0,
+            temperature: Number(pg.temperature),
+          }),
+        });
+        pg.output = res.reply || '';
+        const bits = [];
+        if (res.meta?.provider) bits.push(res.meta.provider);
+        if (res.meta?.apiId && res.meta.apiId !== 'primary') bits.push(res.meta.apiId);
+        if (res.meta?.model) bits.push(res.meta.model);
+        if (res.meta?.latencyMs) bits.push(`${res.meta.latencyMs}ms`);
+        if ((res.meta?.attempts || 1) > 1) bits.push(`${res.meta.attempts} تلاش`);
+        if (res.strategyName) bits.push(`استراتژی: ${res.strategyName}`);
+        if (res.fallbackFrom) bits.push('از جایگزین');
+        pg.meta = bits.join(' · ');
+        if (!pg.output) pg.output = JSON.stringify(res.meta || {}, null, 2);
+      } catch (err) {
+        pg.error = err.message || 'آزمایش ناموفق بود.';
+      } finally {
+        pg.busy = false;
+        this.refreshMonitor?.();
+      }
+    },
+
+    playgroundClear() {
+      this.playground.output = '';
+      this.playground.meta = '';
+      this.playground.error = '';
     },
 
     // --- Settings & Users ---
@@ -3536,9 +4162,33 @@ function liteRouteApp() {
       return this.curatedModels.filter(
         (m) =>
           String(m.modelId || '').toLowerCase().includes(q) ||
+          String(m.id || '').toLowerCase().includes(q) ||
           String(m.ownedBy || '').toLowerCase().includes(q) ||
           String(m.providerName || '').toLowerCase().includes(q)
       );
+    },
+
+    // A curated record carries both the internal id (mdl_...) and the public
+    // model identifier; the list must show the latter.
+    modelLabel(m) {
+      return String(m?.modelId || m?.id || '');
+    },
+
+    // A leftover global/tab search silently hides registered models, so the
+    // active filter has to be visible and one-click clearable.
+    activeModelFilter() {
+      return String(this.modelSearch || '').trim() || String(this.searchQuery || '').trim();
+    },
+
+    clearModelFilter() {
+      this.modelSearch = '';
+      this.searchQuery = '';
+    },
+
+    modelCountLabel() {
+      const shown = this.filteredCuratedModels().length;
+      const total = (this.curatedModels || []).length;
+      return shown === total ? `(${total} مدل)` : `(${shown} از ${total} مدل — فیلتر شده)`;
     },
 
     toggleCuratedModelSelection(id) {
@@ -3569,6 +4219,7 @@ function liteRouteApp() {
             promptPricePerMillion: Number(this.modelForm.promptPricePerMillion) || 0,
             completionPricePerMillion: Number(this.modelForm.completionPricePerMillion) || 0,
             strategyType: this.modelForm.strategyType || 'ordered',
+            apiKey: String(this.modelForm.apiKey || '').trim(),
             hostRouting: {
               mode: this.modelForm.hostRouting.mode || 'auto',
               sort: this.modelForm.hostRouting.sort || 'default',
@@ -3579,15 +4230,64 @@ function liteRouteApp() {
             discoverHosts: true,
           }),
         });
-        this.modelForm.modelId = '';
+        const modelId = res.model?.modelId || this.modelForm.modelId;
+        const wantKey = Boolean(this.modelForm.issueKey);
+        const keyName = String(this.modelForm.keyName || '').trim() || `کلید ${modelId}`;
+        const keyCustomer = String(this.modelForm.keyCustomer || '').trim();
+        const keyStrategyType = this.modelForm.strategyType || 'ordered';
+        this.resetModelForm();
         this.addModelOpen = false;
         await this.loadState();
         this.activeModelId = res.model?.id || '';
-        this.toast(`مدل «${res.model?.modelId}» اضافه و ${res.discoveredHosts?.length || 0} میزبان بالادست کشف گردید`);
+        this.toast(`مدل «${modelId}» اضافه و ${res.discoveredHosts?.length || 0} میزبان بالادست کشف گردید`);
+        if (wantKey) {
+          await this.issueKeyForModel(modelId, { name: keyName, customerName: keyCustomer, strategyType: keyStrategyType });
+        }
       } catch (err) {
         this.toast(err.message, 'error');
       } finally {
         this.busy.addModel = false;
+      }
+    },
+
+    resetModelForm() {
+      this.modelForm = {
+        modelId: '',
+        providerId: '',
+        ownedBy: '',
+        contextLength: 128000,
+        modality: 'text->text',
+        isFree: false,
+        promptPricePerMillion: 0,
+        completionPricePerMillion: 0,
+        hostRouting: { mode: 'auto', sort: 'default', hostsText: '', ignoreText: '', allowFallbacks: true },
+        strategyType: 'ordered',
+        apiKey: '',
+        issueKey: false,
+        keyName: '',
+        keyCustomer: '',
+      };
+    },
+
+    // A model can be handed to a customer straight away: issue a virtual key
+    // pinned to this model id and reveal the token once.
+    async issueKeyForModel(modelId, opts = {}) {
+      try {
+        const name = String(opts.name || '').trim() || `کلید ${modelId}`;
+        const res = await this.apiFetch('/api/keys', {
+          method: 'POST',
+          body: JSON.stringify({
+            name,
+            customerName: String(opts.customerName || '').trim(),
+            strategy: { type: opts.strategyType || 'ordered', models: [modelId], ignore_client_model: true },
+          }),
+        });
+        await this.loadState();
+        if (res.key?.token) {
+          this.generatedKey = { open: true, token: res.key.token, name: res.key.name || name, hint: `برای مدل ${modelId}` };
+        }
+      } catch (err) {
+        this.toast(`مدل ثبت شد اما صدور کلید ناموفق بود: ${err.message}`, 'error');
       }
     },
 
@@ -3604,12 +4304,16 @@ function liteRouteApp() {
         promptPricePerMillion: m.promptPricePerMillion || 0,
         completionPricePerMillion: m.completionPricePerMillion || 0,
         strategyType: m.strategyType || 'ordered',
+        apiKey: m.apiKey || '',
         hostRouting: {
           mode: hr.mode || 'auto',
           sort: hr.sort || 'default',
           hostsText: Array.isArray(hr.hosts) ? hr.hosts.join(', ') : '',
           ignoreText: Array.isArray(hr.ignore) ? hr.ignore.join(', ') : '',
           allowFallbacks: hr.allowFallbacks !== false,
+          hostKeysText: hr.hostKeys && Object.keys(hr.hostKeys).length
+            ? Object.entries(hr.hostKeys).map(([h, v]) => `${h}: ${v}`).join('\n')
+            : '',
         },
         discoveredHosts: Array.isArray(m.hosts) ? m.hosts : [],
         discovering: false,
@@ -3634,12 +4338,14 @@ function liteRouteApp() {
             promptPricePerMillion: Number(m.promptPricePerMillion) || 0,
             completionPricePerMillion: Number(m.completionPricePerMillion) || 0,
             strategyType: m.strategyType,
+            apiKey: String(m.apiKey || '').trim(),
             hostRouting: {
               mode: m.hostRouting.mode || 'auto',
               sort: m.hostRouting.sort || 'default',
               hosts: split(m.hostRouting.hostsText),
               ignore: split(m.hostRouting.ignoreText),
               allowFallbacks: m.hostRouting.allowFallbacks !== false,
+              hostKeys: this.parseHostKeysText(m.hostRouting.hostKeysText),
             },
           }),
         });
@@ -3719,15 +4425,90 @@ function liteRouteApp() {
     },
 
     // --- Static Hosts Methods ---
+    // Hosts are discovered from provider catalogues; this panel only displays,
+    // reports statistics for and filters them.
+    hostStatMap() {
+      const rows = this.analytics?.hostStats || [];
+      const map = new Map();
+      for (const r of rows) map.set(String(r.host || '').toLowerCase(), r);
+      return map;
+    },
+
+    hostStatsFor(h) {
+      return (
+        this.hostStatMap().get(String(h?.name || '').toLowerCase()) || {
+          requests: 0,
+          failures: 0,
+          tokens: 0,
+          costUsd: 0,
+          avgLatencyMs: 0,
+          successRate: null,
+          lastSeenAt: null,
+        }
+      );
+    },
+
+    hostFreeCount() {
+      return (this.staticHosts || []).filter((h) => this.hostHasFreeVariant(h)).length;
+    },
+
+    hostHasFreeVariant(h) {
+      if (h?.freeVariant) return true;
+      return (this.curatedModels || []).some((m) => (m.hosts || []).some((x) => x.name === h?.name && x.freeVariant));
+    },
+
     filteredStaticHosts() {
       const q = (this.hostSearch || this.searchQuery || '').trim().toLowerCase();
-      if (!q) return this.staticHosts;
-      return this.staticHosts.filter(
-        (h) =>
+      const stats = this.hostStatMap();
+      let rows = (this.staticHosts || []).filter((h) => {
+        if (this.hostFilter === 'preferred' && !h.preferred) return false;
+        if (this.hostFilter === 'blocked' && !h.blocked) return false;
+        if (this.hostFilter === 'free' && !this.hostHasFreeVariant(h)) return false;
+        if (this.hostFilter === 'used' && !stats.has(String(h.name || '').toLowerCase())) return false;
+        if (this.hostFilter === 'idle' && stats.has(String(h.name || '').toLowerCase())) return false;
+        if (!q) return true;
+        return (
           String(h.name || '').toLowerCase().includes(q) ||
           String(h.preset || '').toLowerCase().includes(q) ||
+          String(h.source || '').toLowerCase().includes(q) ||
           (h.supportedModels || []).some((m) => String(m).toLowerCase().includes(q))
-      );
+        );
+      });
+      const rank = (h) => {
+        const s = stats.get(String(h.name || '').toLowerCase());
+        if (this.hostSort === 'latency') return h.baseLatencyMs || 150;
+        if (this.hostSort === 'name') return String(h.name || '').toLowerCase();
+        if (this.hostSort === 'models') return -(h.supportedModels || []).length;
+        return -(s?.requests || 0);
+      };
+      rows = [...rows].sort((a, b) => {
+        const ra = rank(a);
+        const rb = rank(b);
+        if (ra < rb) return -1;
+        if (ra > rb) return 1;
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      });
+      return rows;
+    },
+
+    activeHostFilter() {
+      const parts = [];
+      const q = String(this.hostSearch || '').trim() || String(this.searchQuery || '').trim();
+      if (q) parts.push(`«${q}»`);
+      if (this.hostFilter && this.hostFilter !== 'all') parts.push(this.hostFilter);
+      return parts.join(' · ');
+    },
+
+    clearHostFilter() {
+      this.hostSearch = '';
+      this.searchQuery = '';
+      this.hostFilter = 'all';
+    },
+
+    hostCountLabel() {
+      const shown = this.filteredStaticHosts().length;
+      const total = (this.staticHosts || []).length;
+      return shown === total ? `(${total} میزبان)` : `(${shown} از ${total} میزبان — فیلتر شده)`;
     },
 
     toggleHostSelection(id) {
@@ -3748,37 +4529,6 @@ function liteRouteApp() {
         this.toast(err.message, 'error');
       } finally {
         this.busy.syncHosts = false;
-      }
-    },
-
-    async addStaticHost() {
-      if (!this.hostForm.name) {
-        this.toast('نام خدمات‌دهنده الزامی است', 'warning');
-        return;
-      }
-      this.busy.addHost = true;
-      try {
-        const split = (t) => String(t || '').split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
-        await this.apiFetch('/api/hosts', {
-          method: 'POST',
-          body: JSON.stringify({
-            name: this.hostForm.name,
-            preset: this.hostForm.preset || 'openrouter',
-            baseLatencyMs: Number(this.hostForm.baseLatencyMs) || 150,
-            uptimePct: Number(this.hostForm.uptimePct) || 99.5,
-            preferred: Boolean(this.hostForm.preferred),
-            blocked: Boolean(this.hostForm.blocked),
-            supportedModels: split(this.hostForm.supportedModelsText),
-          }),
-        });
-        this.hostForm.name = '';
-        this.addHostOpen = false;
-        await this.loadState();
-        this.toast('خدمات‌دهنده جدید اضافه شد');
-      } catch (err) {
-        this.toast(err.message, 'error');
-      } finally {
-        this.busy.addHost = false;
       }
     },
 
@@ -3933,7 +4683,8 @@ function liteRouteApp() {
           providerIds: [],
           apiSelections: [],
           models: [],
-          hostRouting: { mode: 'auto', hostsText: '', ignoreText: '', sort: 'default', allowFallbacks: true },
+          hostRouting: { mode: 'auto', hostsText: '', ignoreText: '', sort: 'default', allowFallbacks: true, hostKeysText: '' },
+          apiKey: '',
           modelStrategies: [],
           max_cost: 0,
           max_tokens_daily: 0,
@@ -3980,7 +4731,11 @@ function liteRouteApp() {
             ignoreText: Array.isArray(hr.ignore) ? hr.ignore.join(', ') : '',
             sort: hr.sort || 'default',
             allowFallbacks: hr.allowFallbacks !== false,
+            hostKeysText: hr.hostKeys && Object.keys(hr.hostKeys).length
+              ? Object.entries(hr.hostKeys).map(([h, v]) => `${h}: ${v}`).join('\n')
+              : '',
           },
+          apiKey: st.apiKey || '',
           modelStrategies: Array.isArray(st.modelStrategies) ? st.modelStrategies.map((x) => ({ ...x })) : [],
           max_cost: Number(st.max_cost) || 0,
           max_tokens_daily: Number(st.max_tokens_daily) || 0,
@@ -4015,6 +4770,7 @@ function liteRouteApp() {
       sm.busy = true;
       try {
         const split = (t) => String(t || '').split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
+        const parseHostKeys = (t) => this.parseHostKeysText(t);
         const payload = {
           name: sm.name,
           sourceType: sm.sourceType,
@@ -4030,7 +4786,9 @@ function liteRouteApp() {
               ignore: split(sm.strategy.hostRouting.ignoreText),
               sort: sm.strategy.hostRouting.sort || 'default',
               allowFallbacks: sm.strategy.hostRouting.allowFallbacks !== false,
+              hostKeys: parseHostKeys(sm.strategy.hostRouting.hostKeysText),
             },
+            apiKey: String(sm.strategy.apiKey || '').trim(),
             modelStrategies: sm.strategy.modelStrategies,
             max_cost: Number(sm.strategy.max_cost) || 0,
             max_tokens_daily: Number(sm.strategy.max_tokens_daily) || 0,
@@ -4187,10 +4945,10 @@ function liteRouteApp() {
 
     openAddModelModal() {
       this.addModelOpen = true;
-    },
-
-    openAddHostModal() {
-      this.addHostOpen = true;
+      this.$nextTick(() => {
+        const el = document.getElementById('add-model-id');
+        if (el) el.focus();
+      });
     },
 
     openEditStaticHost(h) {

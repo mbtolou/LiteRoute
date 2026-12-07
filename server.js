@@ -42,7 +42,21 @@ export function createLiteRouteApp(options = {}) {
   app.post('/v1/completions', proxy.handleCompletions('completions'));
 
   // Admin & Auth API routes
-  app.use('/api', createAdminRouter({ storage, auth, usage, monitor, circuitBreaker, proxy }));
+  app.use(
+    '/api',
+    createAdminRouter({
+      storage,
+      auth,
+      usage,
+      monitor,
+      circuitBreaker,
+      proxy,
+      // Pre-auth SSRF guard escape hatch for fully-local deployments (Ollama / LM Studio)
+      allowPrivateUpstreams:
+        options.allowPrivateUpstreams ??
+        process.env.LITEROUTE_ALLOW_PRIVATE_TARGETS === '1',
+    })
+  );
 
   // Static dashboard & login pages
   const publicDir = path.join(__dirname, 'public');
@@ -58,9 +72,11 @@ export function createLiteRouteApp(options = {}) {
 
   // JSON parse & fallback error handler (sanitized)
   app.use((err, req, res, next) => {
+    console.error(`[server] ${req.method} ${req.originalUrl}:`, err);
     if (err?.type === 'entity.parse.failed') {
       return res.status(400).json({ error: { code: 'invalid_json', message: 'ساختار JSON ارسالی نامعتبر است.' } });
     }
+    if (res.headersSent) return next(err);
     return res.status(500).json({ error: { code: 'internal_error', message: 'خطای داخلی سرور رخ داد.' } });
   });
 

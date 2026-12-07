@@ -2,5 +2,5 @@
   "name": "LiteRoute",
   "description": "مسیریاب محلی هوش مصنوعی، سبک و زیبا با پشتیبانی از کلیدهای مجازی، استراتژی‌های داده‌محور، مدارشکن و دستیار کانفیگ",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

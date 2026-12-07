@@ -81,6 +81,13 @@
                   <span>ابزارها و کد نمونه</span>
                 </span>
               </button>
+
+              <button type="button" class="sidebar-btn" :class="{ 'is-active': activeTab === 'playground' }" @click="switchTab('playground')">
+                <span class="sidebar-btn-main">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                  <span>محیط آزمایش</span>
+                </span>
+              </button>
             </div>
           </div>
 
@@ -528,7 +535,7 @@
         </section>
 
         <!-- TAB 1: FULL-PAGE SIMPLIFIED CHAT + SESSIONS & STARTERS -->
-        <section x-show="!loading && !loadError && activeTab === 'assistant'" x-cloak class="tab-pane">
+        <section x-show="!loading && !loadError && activeTab === 'assistant'" x-cloak class="tab-pane assistant-pane">
           <!-- Mode switch: commands wizard (default) vs smart chat -->
           <div class="card" style="margin-bottom: 14px; display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 14px;">
             <div style="display: flex; gap: 6px; align-items: center;">
@@ -539,7 +546,7 @@
           </div>
 
           <!-- COMMAND WIZARD -->
-          <div x-show="assistantMode === 'commands'" x-cloak>
+          <div x-show="assistantMode === 'commands'" x-cloak class="assistant-commands-scroll">
             <!-- Step 1: free-text request -->
             <div class="card" x-show="cmd.step === 'input'" style="margin-bottom: 14px;">
               <h2 style="margin: 0 0 6px; font-size: 17px;">چه کاری انجام بدهم؟</h2>
@@ -602,24 +609,44 @@
                     </div>
                   </div>
                   <div style="padding: 10px 12px;">
-                    <div class="meta-line" style="margin-bottom: 8px;" x-text="cmd.profile.endpoints.length + ' سرویس‌دهنده/نقطهٔ اتصال شناسایی شد — قیمت‌ها به ازای هر میلیون توکن:'"></div>
+                    <div class="meta-line" style="margin-bottom: 8px;" x-text="cmdHostCounts().free > 0 ? (cmdHostCounts().total + ' میزبان بالادست شناسایی شد — ' + cmdHostCounts().free + ' تای آن نسخهٔ رایگان هم دارند. قیمت‌ها به ازای هر میلیون توکن:') : (cmdHostCounts().total + ' میزبان بالادست شناسایی شد — قیمت‌ها به ازای هر میلیون توکن:')"></div>
                     <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
                       <span class="tag-chip" x-show="cmd.profile.recommendations?.cheapest" x-text="'ارزان‌ترین: ' + cmd.profile.recommendations?.cheapest"></span>
                       <span class="tag-chip" x-show="cmd.profile.recommendations?.fastest" x-text="'سریع‌ترین: ' + cmd.profile.recommendations?.fastest"></span>
                       <span class="tag-chip" x-show="cmd.profile.recommendations?.mostReliable" x-text="'پایدارترین: ' + cmd.profile.recommendations?.mostReliable"></span>
+                      <span class="tag-chip" x-show="cmdHostCounts().free > 0" x-text="'میزبان با نسخهٔ رایگان: ' + cmdHostCounts().free"></span>
+                      <span class="tag-chip" x-show="cmd.profile.requestedVariant === 'free' && cmdHostCounts().paid > 0">نشانهٔ «:free» — رایگان‌ها پیش‌انتخاب شده‌اند</span>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: rgba(255,255,255,0.03);">
+                      <label class="meta-line" for="cmd-provider-strategy" style="margin: 0; white-space: nowrap;">استراتژی انتخاب میزبان (سطح Provider)</label>
+                      <select id="cmd-provider-strategy" class="select" style="min-width: 190px; font-size: 12.5px;" x-model="cmd.strategyPlan" :disabled="cmd.busy" @change="onCmdStrategyPlanChange()">
+                        <option value="">خودکار (پیش‌فرض سرویس‌دهنده)</option>
+                        <option value="cheapest">ارزان‌ترین</option>
+                        <option value="free_first">اول رایگان‌ها</option>
+                        <option value="latency_first">کم‌ترین تأخیر</option>
+                        <option value="quality_first">پایدارترین</option>
+                        <option value="ordered">اولویت ثابت (ترتیب جدول)</option>
+                      </select>
+                      <span class="meta-line">روی همهٔ میزبان‌های انتخاب‌شده اعمال می‌شود</span>
+                      <template x-if="cmdHostCounts().free > 0">
+                        <span style="display: flex; gap: 6px; margin-inline-start: auto;">
+                          <button type="button" class="btn btn-secondary btn-sm" @click="cmdSelectFreeHostsOnly()" :disabled="cmd.busy">فقط رایگان‌ها</button>
+                          <button type="button" class="btn btn-secondary btn-sm" @click="cmdSelectAllHosts()" :disabled="cmd.busy">انتخاب همه</button>
+                        </span>
+                      </template>
                     </div>
                     <div style="max-height: 300px; overflow: auto;" class="cmd-host-table-wrap">
                       <table class="data-table cmd-host-table" style="width: 100%; font-size: 12.5px;">
                         <thead>
                           <tr>
-                            <th style="text-align: start; position: sticky; right: 0; top: 0; background: var(--surface); z-index: 2;">سرویس‌دهنده</th>
+                            <th style="text-align: start; position: sticky; right: 0; top: 0; background: var(--surface); z-index: 2;">میزبان</th>
                             <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">ورودی</th>
                             <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">خروجی</th>
                             <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">کانتکست</th>
                             <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">تأخیر</th>
                             <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">پایداری</th>
                             <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">وضعیت</th>
-                            <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">نقش/استراتژی</th>
+                            <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">استفاده</th>
                             <th style="position: sticky; top: 0; background: var(--surface); z-index: 1;">API key (اختیاری)</th>
                           </tr>
                         </thead>
@@ -628,6 +655,8 @@
                             <tr>
                               <td class="mono" style="word-break: break-all; position: sticky; right: 0; background: var(--surface);">
                                 <span x-text="ep.providerName"></span>
+                                <span x-show="ep.freeVariant" class="tag-chip" style="font-size: 10px; padding: 1px 6px; margin-inline-start: 4px; color: var(--ok, #22c55e);" x-text="ep.paidVariant ? 'رایگان + پولی' : 'رایگان'"></span>
+                                <span x-show="!cmdHostIncluded(ep.providerName)" class="meta-line" style="font-size: 10px;">— خارج از انتخاب</span>
                                 <template x-if="cmdFlashLabel(ep)"><span class="meta-line" style="display: block; font-size: 10.5px;" x-text="cmdFlashLabel(ep)"></span></template>
                               </td>
                               <td x-text="ep.promptPerMillion === null ? '—' : cmdPriceLabel(ep.promptPerMillion)"></td>
@@ -636,15 +665,8 @@
                               <td x-text="ep.latencyMs === null ? '—' : Math.round(ep.latencyMs) + 'ms'"></td>
                               <td x-text="ep.uptimePct === null ? '—' : ep.uptimePct.toFixed(1) + '٪'"></td>
                               <td x-text="cmdStatusLabel(ep.status)"></td>
-                              <td>
-                                <select class="select mono" style="min-width: 120px; font-size: 11.5px;" :value="cmdHostPlanValue(ep.providerName)" @change="setCmdHostPlan(ep.providerName, $event.target.value)" :disabled="cmd.busy">
-                                  <option value="">خودکار</option>
-                                  <option value="cheapest">ارزان‌ترین</option>
-                                  <option value="latency_first">کم‌ترین تأخیر</option>
-                                  <option value="quality_first">پایدارترین</option>
-                                  <option value="ordered">اولویت ثابت</option>
-                                  <option value="off">حذف (ignore)</option>
-                                </select>
+                              <td style="text-align: center;">
+                                <input type="checkbox" style="width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer;" :checked="cmdHostIncluded(ep.providerName)" @change="setCmdHostIncluded(ep.providerName, $event.target.checked)" :disabled="cmd.busy" title="استفاده از این میزبان" />
                               </td>
                               <td>
                                 <input class="input mono" type="password" style="min-width: 130px; font-size: 11px;" :placeholder="providerForHost(ep.providerName) ? 'کلید مخصوص این میزبان' : 'provider یافت نشد'" :disabled="!providerForHost(ep.providerName) || cmd.busy" :value="cmdHostKeyValue(ep.providerName)" @change="setCmdHostKey(ep.providerName, $event.target.value)" />
@@ -766,6 +788,18 @@
 
               <div x-show="cmd.error" style="margin-top: 12px; padding: 10px 12px; border: 1px solid var(--danger, #dc2626); border-radius: 8px; color: var(--danger, #dc2626); font-size: 13px;" x-text="cmd.error"></div>
 
+              <!-- Optional: create a customer virtual key together with the main resource -->
+              <div class="card" x-show="['model','provider','strategy'].includes(cmd.parsed?.intent)" x-cloak style="margin-top: 14px; padding: 12px 14px;">
+                <label style="display: flex; gap: 8px; align-items: center; cursor: pointer;">
+                  <input type="checkbox" x-model="cmd.genKey" :disabled="cmd.busy" style="width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer;" />
+                  <strong style="font-size: 13.5px;">ساخت کلید مجازی مشتری هم‌زمان با ثبت</strong>
+                </label>
+                <p class="meta-line" style="margin: 4px 0 0;">پس از ثبت، یک کلید <span class="mono">sk-lr-...</span> ساخته و کامل نمایش داده می‌شود تا بتوانید مستقیم در برنامه‌ها وصل کنید.</p>
+                <div x-show="cmd.genKey" style="margin-top: 8px;">
+                  <input class="input" type="text" x-model="cmd.genKeyName" placeholder="نام کلید (اختیاری — در صورت خالی بودن خودکار ساخته می‌شود)" :disabled="cmd.busy" />
+                </div>
+              </div>
+
               <div style="display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; align-items: center;">
                 <button type="button" class="btn btn-primary" :disabled="cmd.busy" @click="cmdSubmit()">
                   <span x-text="cmd.busy ? 'در حال اجرا...' : cmdSubmitLabel()"></span>
@@ -774,17 +808,6 @@
                 <span class="status-text status-warn" x-show="cmdMissingFields().length > 0">
                   اطلاعات ناقص است — فیلدهای ستاره‌دار را تکمیل کنید
                 </span>
-              </div>
-            </div>
-
-            <!-- Step 3: done -->
-            <div class="card" x-show="cmd.step === 'done'" style="margin-bottom: 14px;">
-              <h2 style="margin: 0 0 6px; font-size: 16px;">✅ <span x-text="cmd.success?.title"></span></h2>
-              <p style="margin: 0 0 6px; font-size: 13.5px;" x-show="cmd.success?.identity" x-text="cmd.success?.identity"></p>
-              <p style="margin: 0 0 14px; font-size: 13px; color: var(--text-muted);" x-show="cmd.success?.detail" x-text="cmd.success?.detail"></p>
-              <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                <button type="button" class="btn btn-primary btn-sm" x-show="cmd.success?.tab" @click="switchTab(cmd.success?.tab); cmdReset()">رفتن به بخش مربوطه</button>
-                <button type="button" class="btn btn-secondary btn-sm" @click="cmdReset()">فرمان جدید</button>
               </div>
             </div>
           </div>
@@ -1297,6 +1320,7 @@
                       <button type="button" class="btn btn-secondary btn-sm" @click="testProvider(prov.id)" :disabled="!isAdmin || busy['testProv_' + prov.id]">
                         <span x-text="busy['testProv_' + prov.id] ? 'در حال تست...' : 'تست و کشف مدل'"></span>
                       </button>
+                      <button type="button" class="btn btn-secondary btn-sm" @click="openPlaygroundFor('provider', prov.id)" title="این Provider را در محیط آزمایش بسنجد">آزمایش</button>
                       <button type="button" class="btn btn-secondary btn-sm" @click="openEditProvider(prov, 'pool')" :disabled="!isAdmin">مدیریت API ها</button>
                       <button type="button" class="btn btn-secondary btn-sm" @click="openEditProvider(prov, 'general')" :disabled="!isAdmin">تنظیمات</button>
                       <button type="button" class="btn btn-secondary btn-sm" @click="toggleProvider(prov)" :disabled="!isAdmin">
@@ -1317,7 +1341,7 @@
             <div>
               <h2 class="tab-toolbar-title">
                 <span>مدل‌های ایستا و استراتژی سرویس‌دهنده‌ها</span>
-                <span class="meta-line num" x-text="'(' + filteredCuratedModels().length + ' مدل)'"></span>
+                <span class="meta-line num" x-text="modelCountLabel()"></span>
               </h2>
               <p class="tab-toolbar-sub">مدل‌های ایستا برای سیستم‌های حساس؛ برای هر مدل ارائه‌دهندگان و میزبان‌های مجاز را انتخاب و تبدیل به استراتژی کنید.</p>
             </div>
@@ -1333,14 +1357,16 @@
                 <span class="num" x-text="'(' + selectedModelIds.length + ')'"></span>
               </button>
               <button type="button" class="btn btn-secondary btn-sm" @click="openAddModelModal()" :disabled="!isAdmin">
-                + افزودن مدل دستی
+                + افزودن مدل جدید
               </button>
             </div>
           </div>
 
           <div class="tab-scroll">
-            <div style="margin-bottom: 12px; display: flex; gap: 8px; align-items: center;">
+            <div style="margin-bottom: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
               <input type="search" class="input" style="max-width: 320px;" x-model="modelSearch" placeholder="جستجو در شناسه، نام یا سرویس‌دهنده..." />
+              <button type="button" class="btn btn-secondary btn-sm" x-show="activeModelFilter()" @click="clearModelFilter()">پاک‌کردن فیلتر</button>
+              <span class="meta-line" x-show="activeModelFilter()" x-text="'فیلتر فعال: «' + activeModelFilter() + '» — فقط مدل‌های مطابق نمایش داده می‌شوند.'"></span>
             </div>
 
             <template x-if="filteredCuratedModels().length === 0">
@@ -1348,9 +1374,20 @@
                 <div class="empty-icon">
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><circle cx="9" cy="9" r="2"/><path d="M15 9h.01"/><path d="M9 15h6"/></svg>
                 </div>
-                <p class="empty-title">هنوز مدل ایستایی تعریف یا اضافه نشده است</p>
-                <p class="empty-desc">می‌توانید کدهای نمونه یا نام مدل از OpenRouter را در چت ارسال کنید، یا با دکمه بالا مدل دستی اضافه نمایید.</p>
-                <button type="button" class="btn btn-primary btn-sm" @click="openAddModelModal()" :disabled="!isAdmin">+ افزودن مدل جدید</button>
+                <template x-if="curatedModels.length > 0">
+                  <div>
+                    <p class="empty-title">هیچ‌یک از <span class="num" x-text="curatedModels.length"></span> مدل ثبت‌شده با این فیلتر مطابقت ندارد</p>
+                    <p class="empty-desc">فهرست کوتاه نشده است؛ فقط نتیجهٔ جستجو نمایش داده نمی‌شود. با دکمهٔ زیر فیلتر را بردارید تا همهٔ مدل‌ها دیده شوند.</p>
+                    <button type="button" class="btn btn-primary btn-sm" @click="clearModelFilter()">نمایش همهٔ مدل‌ها</button>
+                  </div>
+                </template>
+                <template x-if="curatedModels.length === 0">
+                  <div>
+                    <p class="empty-title">هنوز مدل ایستایی تعریف یا اضافه نشده است</p>
+                    <p class="empty-desc">می‌توانید کدهای نمونه یا نام مدل از OpenRouter را در چت ارسال کنید، یا با دکمه بالا مدل دستی اضافه نمایید.</p>
+                    <button type="button" class="btn btn-primary btn-sm" @click="openAddModelModal()" :disabled="!isAdmin">+ افزودن مدل جدید</button>
+                  </div>
+                </template>
               </div>
             </template>
 
@@ -1364,12 +1401,14 @@
                         <div
                           class="mono"
                           style="font-weight: 700; font-size: 14px; color: var(--accent-2); word-break: break-all; cursor: pointer; text-decoration: underline dotted;"
-                          x-text="m.id"
+                          x-text="modelLabel(m)"
                           @click="openModelDirectory(m.id)"
                           title="بازکردن دایرکتوری مدل: خدمات‌دهنده‌ها، میزبان‌های بالادست و مدل‌های مشابه"
                         ></div>
                         <div class="meta-line" style="font-size: 11px;">
-                          <span>سرویس‌دهنده: <strong class="mono" x-text="m.providerId || 'openrouter'"></strong></span>
+                          <span>سرویس‌دهنده: <strong class="mono" x-text="m.providerName || m.providerId || 'openrouter'"></strong></span>
+                          <span class="sep">·</span>
+                          <span class="mono" style="opacity:.7" x-text="m.id"></span>
                           <template x-if="m.contextLength">
                             <span>
                               <span class="sep">·</span>
@@ -1405,13 +1444,14 @@
                     </div>
 
                     <div class="model-hosts-chips">
-                      <template x-if="!m.upstreamHosts || m.upstreamHosts.length === 0">
+                      <template x-if="!m.hosts || m.hosts.length === 0">
                         <span class="meta-line" style="font-size: 11px;">میزبانی کشف نشده (روی «کشف میزبان‌ها» کلیک کنید).</span>
                       </template>
-                      <template x-for="uh in (m.upstreamHosts || [])" :key="uh.name">
+                      <template x-for="uh in (m.hosts || [])" :key="uh.name">
                         <label class="host-chip" :class="{ 'is-active': (m.hostRouting?.hosts || []).includes(uh.name) }">
                           <input type="checkbox" :checked="(m.hostRouting?.hosts || []).includes(uh.name)" @change="toggleHostForCuratedModel(m.id, uh.name)" :disabled="!isAdmin" />
                           <span class="mono" x-text="uh.name"></span>
+                          <span x-show="uh.freeVariant" class="tag-chip" style="font-size: 9.5px; padding: 0 5px; color: var(--ok, #22c55e);" x-text="uh.paidVariant ? 'رایگان + پولی' : 'رایگان'"></span>
                           <template x-if="uh.latencyMs">
                             <span class="num" style="font-size: 10px; opacity: 0.75;" x-text="Math.round(uh.latencyMs) + 'ms'"></span>
                           </template>
@@ -1421,8 +1461,9 @@
                   </div>
 
                   <div class="card-footer-actions">
-                    <div style="display: flex; gap: 6px;">
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
                       <button type="button" class="btn btn-primary btn-sm" @click="convertSingleModelToStrategy(m)" :disabled="!isAdmin">تبدیل به استراتژی</button>
+                      <button type="button" class="btn btn-secondary btn-sm" @click="openPlaygroundFor('model', m.id, { model: m.modelId })" title="همین مدل را در محیط آزمایش تست کنید">آزمایش</button>
                       <button type="button" class="btn btn-secondary btn-sm" @click="openEditCuratedModel(m)" :disabled="!isAdmin">ویرایش</button>
                     </div>
                     <button type="button" class="btn btn-danger btn-sm" @click="deleteCuratedModel(m.id)" :disabled="!isAdmin">حذف</button>
@@ -1439,9 +1480,9 @@
             <div>
               <h2 class="tab-toolbar-title">
                 <span>سرویس‌دهنده‌ها و میزبان‌های بالادست (Hosts)</span>
-                <span class="meta-line num" x-text="'(' + filteredStaticHosts().length + ' میزبان)'"></span>
+                <span class="meta-line num" x-text="hostCountLabel()"></span>
               </h2>
-              <p class="tab-toolbar-sub">مدیریت متمرکز میزبان‌های مستقل (مانند دیتاسنترهای مختلف ارائه‌دهنده GLM، DeepSeek، Llama) با کنترل اولویت، مسدودی و تبدیل به استراتژی.</p>
+              <p class="tab-toolbar-sub">میزبان‌های بالادست از کاتالوگ همان Provider که مدل را سرو می‌کند کشف می‌شوند؛ این فهرست موجودیت مستقل نیست و برای نمایش، آمارگیری و فیلتر کردن ساخته شده است.</p>
             </div>
 
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
@@ -1457,15 +1498,27 @@
                 <span>تبدیل به استراتژی</span>
                 <span class="num" x-text="'(' + selectedHostIds.length + ')'"></span>
               </button>
-              <button type="button" class="btn btn-secondary btn-sm" @click="openAddHostModal()" :disabled="!isAdmin">
-                + افزودن خدمات‌دهنده
-              </button>
             </div>
           </div>
 
           <div class="tab-scroll">
-            <div style="margin-bottom: 12px; display: flex; gap: 8px; align-items: center;">
-              <input type="search" class="input" style="max-width: 320px;" x-model="hostSearch" placeholder="جستجو در نام خدمات‌دهنده یا preset..." />
+            <div style="margin-bottom: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <input type="search" class="input" style="max-width: 300px;" x-model="hostSearch" placeholder="جستجو در نام خدمات‌دهنده، preset یا مدل..." />
+              <select class="select" style="width:auto; min-width:170px;" x-model="hostFilter">
+                <option value="all">همهٔ میزبان‌ها</option>
+                <option value="preferred">فقط دارای اولویت</option>
+                <option value="blocked">فقط مسدودها</option>
+                <option value="free">فقط با نسخهٔ رایگان</option>
+                <option value="used">دارای ترافیک</option>
+                <option value="idle">بدون ترافیک</option>
+              </select>
+              <select class="select" style="width:auto; min-width:160px;" x-model="hostSort">
+                <option value="requests">مرتب‌سازی: پرتراکم‌ترین</option>
+                <option value="latency">مرتب‌سازی: کم‌تأخیرترین</option>
+                <option value="models">مرتب‌سازی: بیشترین مدل</option>
+                <option value="name">مرتب‌سازی: نام</option>
+              </select>
+              <span class="meta-line num" x-show="hostFreeCount() > 0" x-text="hostFreeCount() + ' میزبان نسخهٔ رایگان دارد'"></span>
             </div>
 
             <template x-if="filteredStaticHosts().length === 0">
@@ -1473,46 +1526,68 @@
                 <div class="empty-icon">
                   <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
                 </div>
-                <p class="empty-title">هنوز خدمات‌دهنده‌ای ثبت نشده است</p>
-                <p class="empty-desc">روی «همگام‌سازی از مدل‌ها» کلیک کنید تا میزبان‌های کشف‌شده خودکار اضافه شوند، یا دستی اضافه کنید.</p>
-                <button type="button" class="btn btn-primary btn-sm" @click="openAddHostModal()" :disabled="!isAdmin">+ افزودن خدمات‌دهنده جدید</button>
+                <p class="empty-title" x-text="staticHosts.length === 0 ? 'هنوز میزبانی کشف نشده است' : 'میزبانی با این فیلترها یافت نشد'"></p>
+                <p class="empty-desc" x-text="staticHosts.length === 0 ? 'با ثبت مدل یا دکمهٔ «همگام‌سازی از مدل‌ها»، میزبان‌های بالادست از کاتالوگ Providerها اضافه می‌شوند.' : 'فیلتر یا عبارت جستجو را تغییر دهید.'"></p>
+                <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                  <button type="button" class="btn btn-primary btn-sm" x-show="staticHosts.length === 0" @click="syncStaticHosts()" :disabled="!isAdmin || busy.syncHosts">همگام‌سازی از مدل‌ها</button>
+                  <button type="button" class="btn btn-secondary btn-sm" x-show="staticHosts.length > 0" @click="clearHostFilter()">پاک‌کردن فیلترها</button>
+                  <button type="button" class="btn btn-secondary btn-sm" @click="switchTab('models')">رفتن به مدل‌ها</button>
+                </div>
               </div>
             </template>
 
             <div class="hosts-grid" x-show="filteredStaticHosts().length > 0">
               <template x-for="h in filteredStaticHosts()" :key="h.id">
-                <div class="host-card" :class="{ 'is-selected': selectedHostIds.includes(h.id), 'is-blocked': h.isBlocked }">
+                <div class="host-card" :class="{ 'is-selected': selectedHostIds.includes(h.id), 'is-blocked': h.blocked }">
                   <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
                     <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
                       <input type="checkbox" :checked="selectedHostIds.includes(h.id)" @change="toggleSelectStaticHost(h.id)" :disabled="!isAdmin" />
                       <strong class="mono" style="font-size: 14px;" x-text="h.name"></strong>
+                      <span class="tag-chip" x-show="hostHasFreeVariant(h)" style="font-size: 10px; color: var(--ok, #22c55e);">رایگان</span>
                     </div>
                     <div style="display: flex; gap: 4px;">
-                      <template x-if="h.isPreferred">
+                      <template x-if="h.preferred">
                         <span class="status-chip is-active">⭐ اولویت</span>
                       </template>
-                      <template x-if="h.isBlocked">
+                      <template x-if="h.blocked">
                         <span class="status-chip is-inactive">🚫 مسدود</span>
                       </template>
                     </div>
                   </div>
 
                   <div class="meta-line" style="margin-top: 8px; font-size: 11.5px;">
-                    <span>Preset: <span class="mono" x-text="h.preset || 'openrouter'"></span></span>
+                    <span>Provider: <span class="mono" x-text="(hostStatsFor(h).providers || []).join(' · ') || h.preset || 'openrouter'"></span></span>
+                    <span class="sep">·</span>
+                    <span>منبع: <span class="mono" x-text="h.source || 'discovered'"></span></span>
                     <span class="sep">·</span>
                     <span>تأخیر پایه: <span class="num" x-text="(h.baseLatencyMs || 0) + 'ms'"></span></span>
                     <span class="sep">·</span>
                     <span>Uptime: <span class="num" x-text="(h.uptimePct || 99.5) + '%'"></span></span>
                   </div>
 
+                  <div class="host-stats" style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; font-size: 11.5px;">
+                    <span>درخواست: <span class="num" x-text="(hostStatsFor(h).requests || 0).toLocaleString('en-US')"></span></span>
+                    <span>توکن: <span class="num" x-text="(hostStatsFor(h).tokens || 0).toLocaleString('en-US')"></span></span>
+                    <span>هزینه: <span class="num" x-text="'$' + (hostStatsFor(h).costUsd || 0).toFixed(4)"></span></span>
+                    <span x-show="hostStatsFor(h).requests > 0">میانگین تأخیر: <span class="num" x-text="hostStatsFor(h).avgLatencyMs + 'ms'"></span></span>
+                    <span x-show="hostStatsFor(h).requests > 0">موفق: <span class="num" x-text="hostStatsFor(h).successRate + '%'"></span></span>
+                    <span x-show="(hostStatsFor(h).failures || 0) > 0" style="color: var(--error);">خطا: <span class="num" x-text="hostStatsFor(h).failures"></span></span>
+                  </div>
+
+                  <div class="meta-line" style="margin-top: 6px; font-size: 11px;" x-show="(h.supportedModels || []).length > 0">
+                    <span>مدل‌ها: <span class="mono" x-text="h.supportedModels.slice(0, 3).join(' · ') + (h.supportedModels.length > 3 ? ' (+' + (h.supportedModels.length - 3) + ')' : '')"></span></span>
+                  </div>
+
                   <div class="card-footer-actions" style="margin-top: 12px;">
                     <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                      <button type="button" class="btn btn-secondary btn-sm" @click="openPlaygroundFor('host', h.id, { model: (h.supportedModels || [])[0] || '' })">آزمایش</button>
                       <button type="button" class="btn btn-secondary btn-sm" @click="toggleHostPreferred(h)" :disabled="!isAdmin">
-                        <span x-text="h.isPreferred ? 'لغو اولویت' : '⭐ اولویت'"></span>
+                        <span x-text="h.preferred ? 'لغو اولویت' : '⭐ اولویت'"></span>
                       </button>
                       <button type="button" class="btn btn-secondary btn-sm" @click="toggleHostBlocked(h)" :disabled="!isAdmin">
-                        <span x-text="h.isBlocked ? 'رفع مسدودی' : '🚫 مسدودسازی'"></span>
+                        <span x-text="h.blocked ? 'رفع مسدودی' : '🚫 مسدودسازی'"></span>
                       </button>
+                      <button type="button" class="btn btn-secondary btn-sm" @click="openUsageForHost(h.name)" title="نمایش آمار این میزبان در بخش گزارش‌ها">آمار کامل</button>
                       <button type="button" class="btn btn-secondary btn-sm" @click="openEditStaticHost(h)" :disabled="!isAdmin">ویرایش</button>
                     </div>
                     <button type="button" class="btn btn-danger btn-sm" @click="deleteStaticHost(h.id)" :disabled="!isAdmin">حذف</button>
@@ -1568,6 +1643,7 @@
                     <label for="key-strategy">نوع استراتژی مسیریابی</label>
                     <select id="key-strategy" class="select mono" x-model="keyForm.type" :disabled="!isAdmin">
                       <option value="cheapest">cheapest — ارزان‌ترین مدل سالم</option>
+                      <option value="free_first">free_first — اول مدل‌های رایگان</option>
                       <option value="latency_first">latency_first — کمترین تأخیر (سریع‌ترین)</option>
                       <option value="ordered">ordered — به ترتیب لیست با رعایت سلامت</option>
                       <option value="round_robin">round_robin — پخش بار چرخشی</option>
@@ -1707,6 +1783,7 @@
                             <div style="display: flex; gap: 4px;">
                               <button type="button" class="btn btn-secondary btn-sm" style="min-height: 22px; padding: 1px 6px; font-size: 10.5px;" @click="copyText(ck.token, 'کلید کپی شد')">کپی</button>
                               <button type="button" class="btn btn-secondary btn-sm" style="min-height: 22px; padding: 1px 6px; font-size: 10.5px;" @click="quickTestKey(ck.id)" :disabled="!isAdmin || busy['testKey_' + ck.id]">تست</button>
+                              <button type="button" class="btn btn-secondary btn-sm" style="min-height: 22px; padding: 1px 6px; font-size: 10.5px;" @click="openPlaygroundFor('key', ck.id)" title="در محیط آزمایش با این کلید درخواست بفرستید">Playground</button>
                             </div>
                           </div>
                         </template>
@@ -1714,7 +1791,8 @@
                     </div>
 
                     <div class="card-footer-actions">
-                      <div style="display: flex; gap: 6px;">
+                      <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                        <button type="button" class="btn btn-secondary btn-sm" @click="openPlaygroundFor('strategy', st.id)" title="این استراتژی را در محیط آزمایش بسنجد">آزمایش</button>
                         <button type="button" class="btn btn-secondary btn-sm" @click="openEditStrategyRecord(st)" :disabled="!isAdmin">ویرایش استراتژی</button>
                         <button type="button" class="btn btn-secondary btn-sm" @click="toggleStrategyRecord(st)" :disabled="!isAdmin">
                           <span x-text="st.enabled !== false ? 'غیرفعال' : 'فعال'"></span>
@@ -1820,6 +1898,7 @@
                       <button type="button" class="btn btn-secondary btn-sm" @click="quickTestKey(k.id)" :disabled="!isAdmin || busy['testKey_' + k.id]">
                         <span x-text="busy['testKey_' + k.id] ? 'در حال تست...' : 'تست سریع'"></span>
                       </button>
+                      <button type="button" class="btn btn-secondary btn-sm" @click="openPlaygroundFor('key', k.id)" title="این کلید را در محیط آزمایش با پیام دلخواه بسنجد">آزمایش</button>
                       <button type="button" class="btn btn-secondary btn-sm" @click="toggleKey(k)" :disabled="!isAdmin">
                         <span x-text="k.enabled !== false ? 'غیرفعال' : 'فعال'"></span>
                       </button>
@@ -2226,6 +2305,7 @@
               </div>
             </div>
           </div>
+          </div>
         </section>
 
         <!-- TAB 6: SNIPPETS / TOOLS -->
@@ -2277,6 +2357,95 @@
                   <button type="button" class="btn btn-secondary btn-sm" @click="copyText(snippets.curlStream, 'دستور استریم کپی شد')">کپی</button>
                 </div>
                 <pre class="code-block" style="max-height: none;" x-text="snippets.curlStream"></pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: PLAYGROUND (محیط آزمایش) -->
+        <section x-show="!loading && !loadError && activeTab === 'playground'" x-cloak class="tab-pane">
+          <div class="tab-toolbar">
+            <div>
+              <h2 class="tab-toolbar-title">محیط آزمایش (Playground)</h2>
+              <p class="tab-toolbar-sub">هر سطح را جداگانه تست کنید: کلید مجازی از مسیر واقعی مشتری (/v1) و سطوح استراتژی، مدل، Provider و میزبان از مسیر پروکسی داخلی.</p>
+            </div>
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 240px;">
+              <select class="select" style="width:auto; min-width:210px;" x-model="playground.level" @change="setPlaygroundLevel(playground.level)">
+                <template x-for="lv in playgroundLevels()" :key="lv.value">
+                  <option :value="lv.value" x-text="lv.label"></option>
+                </template>
+              </select>
+              <select class="select" style="width:auto; min-width:220px;" x-show="playground.level !== 'key'" x-model="playground.targetId">
+                <option value="">هدف این سطح را انتخاب کنید…</option>
+                <template x-for="t in playgroundTargets()" :key="t.value">
+                  <option :value="t.value" x-text="t.label"></option>
+                </template>
+              </select>
+              <select class="select" style="width:auto; min-width:200px;" x-model="playground.keyId">
+                <option value="">کلید مجازی (احراز هویت)…</option>
+                <template x-for="k in keys" :key="k.id">
+                  <option :value="k.id" x-text="k.name + ' (' + (k.strategy?.type || '') + ')'"></option>
+                </template>
+              </select>
+            </div>
+          </div>
+
+          <div class="tab-scroll">
+            <div class="card" style="margin-bottom: 12px;">
+              <div style="display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap;">
+                <span class="tag-chip" x-text="playgroundLevelInfo().label"></span>
+                <p style="margin: 0; font-size: 12.5px; color: var(--text-muted); flex: 1; min-width: 240px;" x-text="playgroundLevelInfo().hint"></p>
+                <span class="meta-line" x-show="playgroundTargetLabel()">هدف: <span class="mono" dir="ltr" x-text="playgroundTargetLabel()"></span></span>
+              </div>
+              <div style="display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap;" x-show="keys.length === 0">
+                <p class="meta-line" style="margin: 0;">هنوز هیچ کلید مجازی ندارید؛ برای تست سطح کلید یا احراز هویت مسیر داخلی یک کلید آزمایشی بسازید.</p>
+                <button type="button" class="btn btn-secondary btn-sm" @click="createPlaygroundTestKey()" :disabled="!isAdmin">+ ساخت کلید آزمایشی</button>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-header">
+                  <h3 class="card-title">درخواست</h3>
+                  <select class="select mono" style="width:auto; max-width:280px; font-size:12px;" x-model="playground.model" :disabled="playgroundModelLocked()">
+                    <option value="" x-text="playgroundModelLocked() ? 'مدل از رکورد مدل تعیین می‌شود' : 'مدل: خودکار (طبق استراتژی)'"></option>
+                    <template x-for="c in playgroundModels()" :key="c.fullId">
+                      <option :value="c.fullId" x-text="c.fullId + (c.isFree ? ' — رایگان' : '')"></option>
+                    </template>
+                  </select>
+                </div>
+                <label style="display:block; font-size:12.5px; margin-bottom:4px;">پیام سیستم (اختیاری)</label>
+                <textarea class="input mono" rows="3" style="width:100%; resize:vertical;" x-model="playground.system" placeholder="مثلاً: تو یک دستیار خلاصه‌نویس هستی."></textarea>
+                <label style="display:block; font-size:12.5px; margin:10px 0 4px;">پیام کاربر</label>
+                <textarea id="pg-prompt" class="input mono" rows="6" style="width:100%; resize:vertical;" x-model="playground.prompt" placeholder="پیام کاربر…"></textarea>
+                <div style="display:flex; gap:12px; margin-top:10px; flex-wrap:wrap; align-items:center;">
+                  <label style="font-size:12.5px; display:flex; align-items:center; gap:6px;" :title="playgroundSupportsStream() ? '' : 'استریم فقط روی مسیر واقعی مشتری (کلید مجازی) در دسترس است'">
+                    <input type="checkbox" x-model="playground.stream" :disabled="!playgroundSupportsStream()" /> استریم (SSE)
+                  </label>
+                  <label class="mono" style="font-size:12px;">max_tokens:
+                    <input type="number" class="input" style="width:90px;" x-model.number="playground.maxTokens" min="16" max="8192" />
+                  </label>
+                  <label class="mono" style="font-size:12px;">temperature:
+                    <input type="number" class="input" style="width:90px;" step="0.1" x-model.number="playground.temperature" min="0" max="2" />
+                  </label>
+                </div>
+                <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; align-items:center;">
+                  <button type="button" class="btn btn-primary" :disabled="!playgroundCanSend()" @click="playgroundSend()">
+                    <span x-text="playground.busy ? 'در حال ارسال…' : 'ارسال درخواست'"></span>
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-sm" @click="playgroundClear()">پاک‌کردن پاسخ</button>
+                  <p class="meta-line" x-show="playgroundBlockReason()" x-text="playgroundBlockReason()"></p>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-header">
+                  <h3 class="card-title">پاسخ</h3>
+                  <span class="meta-line mono" x-show="playground.via" x-text="playground.via"></span>
+                  <span class="meta-line mono" x-show="playground.meta" x-text="playground.meta"></span>
+                </div>
+                <div x-show="playground.error" style="padding:10px 12px; border:1px solid var(--error); border-radius:8px; color:var(--error); font-size:13px; margin-bottom:10px;" x-text="playground.error"></div>
+                <pre class="code-block" style="min-height:280px; max-height:520px; white-space:pre-wrap; overflow:auto;" x-text="playground.output || (playground.busy ? '⏳ در حال دریافت پاسخ…' : 'پاسخ اینجا نمایش داده می‌شود…')"></pre>
               </div>
             </div>
           </div>
@@ -2972,6 +3141,7 @@
                 <div class="card" style="padding: 8px 12px; display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap;">
                   <div style="min-width: 0;">
                     <strong style="font-size: 13px;" x-text="h.name"></strong>
+                    <span x-show="h.freeVariant" class="tag-chip" style="font-size: 10px; padding: 0 6px; margin-inline-start: 4px; color: var(--ok, #22c55e);" x-text="h.paidVariant ? 'رایگان + پولی' : 'رایگان'"></span>
                     <span class="meta-line mono" x-show="h.upstreamModelId" x-text="h.upstreamModelId"></span>
                   </div>
                   <div class="meta-line">
@@ -3049,6 +3219,22 @@
         <div style="display: flex; justify-content: flex-end; gap: 10px;">
           <button type="button" class="btn btn-secondary" @click="modal.open = false">انصراف</button>
           <button type="button" class="btn btn-danger" @click="executeModalConfirm()">تأیید و حذف</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Virtual key generated by the wizard: show full token + copy -->
+    <div class="modal-backdrop" x-show="generatedKey.open" x-cloak @keydown.escape.window="generatedKey.open = false">
+      <div class="modal-panel" style="max-width: 620px;">
+        <h3 style="margin: 0 0 6px; font-size: 17px;">🔑 کلید مجازی ساخته شد</h3>
+        <p style="margin: 0 0 12px; font-size: 13.5px; color: var(--text-muted);">
+          <span x-text="generatedKey.name"></span> — <span x-text="generatedKey.hint"></span>
+        </p>
+        <div class="code-block mono" style="font-size: 13px; word-break: break-all; user-select: all; padding: 10px 12px;" x-text="generatedKey.token"></div>
+        <p class="meta-line" style="margin: 10px 0 0;">همین حالا کپی کنید؛ بعداً هم از تب «کلیدها» قابل مشاهده و کپی است.</p>
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px;">
+          <button type="button" class="btn btn-secondary" @click="generatedKey.open = false">بستن</button>
+          <button type="button" class="btn btn-primary" @click="copyText(generatedKey.token, 'کلید مجازی کپی شد')">کپی کلید</button>
         </div>
       </div>
     </div>
@@ -3278,6 +3464,7 @@
                   <option value="latency_first">latency_first — سریع‌ترین API بر اساس تأخیر واقعی</option>
                   <option value="quality_first">quality_first — بالاترین نرخ موفقیت</option>
                   <option value="cheapest">cheapest — ارزان‌ترین کاندید</option>
+                  <option value="free_first">free_first — اول مدل‌های رایگان</option>
                   <option value="fallback_chain">fallback_chain — زنجیره پشتیبان</option>
                 </select>
               </div>
@@ -3325,6 +3512,10 @@
                   <label>میزبان‌های مسدود (Ignore)</label>
                   <input class="input mono" type="text" x-model="editProviderModal.hostRouting.ignoreText" placeholder="" />
                 </div>
+              </div>
+              <div class="field">
+                <label>کلید API اختصاصی میزبان‌ها (هر خط: Host: Key — اختیاری؛ مقادیر ماسک‌شده حفظ می‌شوند)</label>
+                <textarea class="input mono" rows="2" x-model="editProviderModal.hostRouting.hostKeysText" placeholder="DeepInfra: sk-...&#10;Together: sk-..."></textarea>
               </div>
               <label class="checkbox-row">
                 <input type="checkbox" x-model="editProviderModal.hostRouting.allowFallbacks" />
@@ -3380,6 +3571,7 @@
                 <label for="sb-type">استراتژی کلی مسیریابی (سطح ۲ و پیش‌فرض)</label>
                 <select id="sb-type" class="select mono" x-model="strategyModal.type">
                   <option value="cheapest">cheapest — ارزان‌ترین مدل و API سالم</option>
+                  <option value="free_first">free_first — اول مدل‌های رایگان</option>
                   <option value="latency_first">latency_first — سریع‌ترین پاسخ (کمترین تأخیر)</option>
                   <option value="ordered">ordered — به ترتیب اولویت لیست</option>
                   <option value="round_robin">round_robin — پخش بار چرخشی</option>
@@ -3388,6 +3580,11 @@
                   <option value="fallback_chain">fallback_chain — زنجیره اولویت + fallback رایگان</option>
                 </select>
               </div>
+            </div>
+
+            <div class="field">
+              <label for="sb-apikey">کلید API اختصاصی این استراتژی (اختیاری — ارسال به بالادست؛ خالی = کلید Provider/API انتخابی)</label>
+              <input id="sb-apikey" class="input mono" type="password" x-model="strategyModal.apiKey" placeholder="sk-... (اگر پر شود، این کلید جایگزین کلید Provider می‌شود)" />
             </div>
 
             <div class="level-panel">
@@ -3545,6 +3742,7 @@
                       <option value="ordered">ordered — به ترتیب انتخاب</option>
                       <option value="latency_first">latency_first — کمترین تأخیر</option>
                       <option value="cheapest">cheapest — ارزان‌ترین</option>
+                      <option value="free_first">free_first — اول رایگان‌ها</option>
                       <option value="round_robin">round_robin — پخش بار چرخشی</option>
                       <option value="quality_first">quality_first — بیشترین نرخ موفقیت</option>
                       <option value="fallback_chain">fallback_chain — زنجیره پشتیبان</option>
@@ -3638,6 +3836,10 @@
                       <input class="input mono" type="text" x-model="rule.ignoreText" placeholder="" />
                     </div>
                   </div>
+                  <div class="field">
+                    <label>کلید API اختصاصی میزبان‌های این قانون (هر خط: Host: Key — اختیاری)</label>
+                    <textarea class="input mono" rows="2" x-model="rule.hostKeysText" placeholder="DeepInfra: sk-...&#10;Together: sk-..."></textarea>
+                  </div>
                 </div>
               </div>
             </template>
@@ -3668,8 +3870,25 @@
                   </select>
                 </div>
               </div>
+              <div class="field">
+                <label>کلید API اختصاصی میزبان‌ها برای کل استراتژی (هر خط: Host: Key — اختیاری)</label>
+                <textarea class="input mono" rows="2" x-model="strategyModal.hostRouting.hostKeysText" placeholder="DeepInfra: sk-...&#10;Together: sk-..."></textarea>
+              </div>
             </div>
           </div>
+
+          <div style="grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; flex-wrap: wrap;">
+            <span class="meta-line" x-text="strategyBuilderSummary()"></span>
+            <div style="display: flex; gap: 8px;">
+              <button type="button" class="btn btn-secondary" @click="strategyModal.open = false">انصراف</button>
+              <button type="submit" class="btn btn-primary" :disabled="!isAdmin || busy.strategyBuilder || !(strategyModal.name || '').trim()">
+                <span x-text="busy.strategyBuilder ? 'در حال ذخیره…' : (strategyModal.editingKeyId ? 'ذخیره تغییرات استراتژی' : 'ساخت استراتژی و کلید مجازی')"></span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
 
     <!-- Smart Setup Modal (Popup dialog for interactive OpenRouter / custom input) -->
     <div class="modal-backdrop" x-show="smartSetupModal.open" x-cloak @keydown.escape.window="closeSmartSetupModal()">
@@ -3800,6 +4019,129 @@
       </div>
     </div>
 
+    <!-- Add Curated Model Modal (manual) -->
+    <div class="modal-backdrop" x-show="addModelOpen" x-cloak @keydown.escape.window="addModelOpen = false">
+      <div class="modal-panel" style="max-width: 620px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
+          <div>
+            <h3 style="margin: 0; font-size: 16px; font-weight: 700;">افزودن مدل جدید</h3>
+            <p class="card-subtitle" style="margin: 4px 0 0;">شناسهٔ مدل (مثلاً <span class="mono">deepseek/deepseek-v4.1-flash-1017</span> یا همان شناسه با پسوند <span class="mono">:free</span>) را بدهید؛ میزبان‌های بالادست پس از ثبت کشف می‌شوند.</p>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" @click="addModelOpen = false">✕</button>
+        </div>
+        <form @submit.prevent="addCuratedModel()" class="form-grid">
+          <label>
+            <span class="field-label">شناسهٔ مدل *</span>
+            <input id="add-model-id" type="text" class="input mono" x-model="modelForm.modelId" placeholder="author/model-slug" required :disabled="!isAdmin" />
+          </label>
+          <label>
+            <span class="field-label">Provider</span>
+            <select class="select" x-model="modelForm.providerId" :disabled="!isAdmin">
+              <option value="">خودکار (بر اساس نام سرویس‌دهنده)</option>
+              <template x-for="p in providers" :key="p.id">
+                <option :value="p.id" x-text="p.name + (p.enabled === false ? ' — غیرفعال' : '')"></option>
+              </template>
+            </select>
+          </label>
+          <label>
+            <span class="field-label">مالک (ownedBy)</span>
+            <input type="text" class="input mono" x-model="modelForm.ownedBy" placeholder="مثلاً deepseek" :disabled="!isAdmin" />
+          </label>
+          <label>
+            <span class="field-label">پنجرهٔ контекст</span>
+            <input type="number" min="1" class="input mono" x-model.number="modelForm.contextLength" :disabled="!isAdmin" />
+          </label>
+          <label>
+            <span class="field-label">مدالیته</span>
+            <input type="text" class="input mono" x-model="modelForm.modality" placeholder="text->text" :disabled="!isAdmin" />
+          </label>
+          <label>
+            <span class="field-label">استراتژی میزبان</span>
+            <select class="select" x-model="modelForm.strategyType" :disabled="!isAdmin">
+              <option value="ordered">ترتیب دستی</option>
+              <option value="cheapest">ارزان‌ترین</option>
+              <option value="free_first">اول رایگان‌ها</option>
+              <option value="latency_first">کم‌تأخیرترین</option>
+              <option value="quality_first">باکیفیت‌ترین</option>
+              <option value="round_robin">چرخشی</option>
+              <option value="budget_aware">بودجه‌محور</option>
+              <option value="fallback_chain">زنجیرهٔ جایگزین</option>
+            </select>
+          </label>
+          <label>
+            <span class="field-label">قیمت ورودی (دلار / ۱M)</span>
+            <input type="number" step="0.0001" min="0" class="input mono" x-model.number="modelForm.promptPricePerMillion" :disabled="!isAdmin" />
+          </label>
+          <label>
+            <span class="field-label">قیمت خروجی (دلار / ۱M)</span>
+            <input type="number" step="0.0001" min="0" class="input mono" x-model.number="modelForm.completionPricePerMillion" :disabled="!isAdmin" />
+          </label>
+          <label style="display: flex; align-items: center; gap: 8px;">
+            <input type="checkbox" x-model="modelForm.isFree" :disabled="!isAdmin" />
+            <span class="field-label" style="margin: 0;">مدل رایگان (پسوند <span class="mono">:free</span>)</span>
+          </label>
+          <label>
+            <span class="field-label">حالت انتخاب میزبان</span>
+            <select class="select" x-model="modelForm.hostRouting.mode" :disabled="!isAdmin">
+              <option value="auto">خودکار</option>
+              <option value="only">فقط میزبان‌های انتخابی</option>
+              <option value="order">ترتیب دستی با جایگزین</option>
+            </select>
+          </label>
+          <label>
+            <span class="field-label">مرتب‌سازی میزبان</span>
+            <select class="select" x-model="modelForm.hostRouting.sort" :disabled="!isAdmin">
+              <option value="default">پیش‌فرض</option>
+              <option value="price">قیمت</option>
+              <option value="latency">تأخیر</option>
+              <option value="throughput">پرفکتوری</option>
+            </select>
+          </label>
+          <label>
+            <span class="field-label">میزبان‌های مجاز (با , جدا کنید)</span>
+            <input type="text" class="input mono" x-model="modelForm.hostRouting.hostsText" placeholder="NVIDIA, DeepInfra" :disabled="!isAdmin" />
+          </label>
+          <label>
+            <span class="field-label">میزبان‌های ردشده</span>
+            <input type="text" class="input mono" x-model="modelForm.hostRouting.ignoreText" placeholder="Fireworks" :disabled="!isAdmin" />
+          </label>
+          <label>
+            <span class="field-label">کلید API این مدل (اختیاری)</span>
+            <div style="display: flex; gap: 6px; align-items: center;">
+              <input class="input mono" style="flex: 1;" autocomplete="new-password" :type="showSecrets.modelApiKey ? 'text' : 'password'" x-model="modelForm.apiKey" placeholder="sk-or-..." :disabled="!isAdmin" />
+              <button type="button" class="btn btn-secondary btn-sm" @click="showSecrets.modelApiKey = !showSecrets.modelApiKey" x-text="showSecrets.modelApiKey ? 'پنهان' : 'نمایش'"></button>
+            </div>
+            <span class="meta-line" style="font-size: 11px;">اگر خالی بماند، کلید Provider یا استراتژی استفاده می‌شود.</span>
+          </label>
+          <label style="display: flex; align-items: center; gap: 8px;">
+            <input type="checkbox" x-model="modelForm.hostRouting.allowFallbacks" :disabled="!isAdmin" />
+            <span class="field-label" style="margin: 0;">اجازهٔ میزبان‌های جایگزین</span>
+          </label>
+
+          <div style="grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: 12px; margin-top: 4px;">
+            <label style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px;">
+              <input type="checkbox" x-model="modelForm.issueKey" :disabled="!isAdmin" />
+              <span class="field-label" style="margin: 0;">همزمان یک کلید مجازی مشتری برای این مدل صادر شود</span>
+            </label>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;" x-show="modelForm.issueKey">
+              <input type="text" class="input" style="flex:1; min-width:180px;" x-model="modelForm.keyName" placeholder="نام کلید (اختیاری)" :disabled="!isAdmin" />
+              <input type="text" class="input" style="flex:1; min-width:180px;" x-model="modelForm.keyCustomer" placeholder="نام مشتری (اختیاری)" :disabled="!isAdmin" />
+            </div>
+          </div>
+
+          <div style="grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 8px; margin-top: 6px;">
+            <button type="button" class="btn btn-secondary" @click="addModelOpen = false">انصراف</button>
+            <div style="display: flex; gap: 8px;">
+              <button type="button" class="btn btn-secondary btn-sm" @click="addModelOpen = false; insertPromptFromHelp('مدل ' + (modelForm.modelId || '') + ' را ثبت کن و میزبان‌هایش را کشف کنید')" x-show="isAdmin && modelForm.modelId">ثبت از طریق دستیار</button>
+              <button type="submit" class="btn btn-primary" :disabled="!isAdmin || busy.addModel">
+                <span x-text="busy.addModel ? 'در حال ثبت و کشف میزبان‌ها…' : 'ثبت مدل و کشف میزبان‌ها'"></span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- Edit Curated Model Modal -->
     <div class="modal-backdrop" x-show="editModelModal.open" x-cloak @keydown.escape.window="editModelModal.open = false">
       <div class="modal-panel" style="max-width: 580px;">
@@ -3811,6 +4153,10 @@
           <div class="field">
             <label>شناسه مدل</label>
             <input type="text" class="input mono" x-model="editModelModal.modelId" disabled />
+          </div>
+          <div class="field">
+            <label>کلید API اختصاصی این مدل (اختیاری — اگر پر شود، این کلید جایگزین کلید Provider برای این مدل می‌شود)</label>
+            <input type="password" class="input mono" x-model="editModelModal.apiKey" placeholder="sk-... (خالی = استفاده از کلید Provider / API Pool)" />
           </div>
           <div class="form-row-2">
             <div class="field">
@@ -3829,6 +4175,10 @@
           <div class="field">
             <label>میزبان‌های مجاز (با کاما)</label>
             <input type="text" class="input mono" x-model="editModelModal.hostRouting.hostsText" placeholder="DeepInfra, Together" />
+          </div>
+          <div class="field">
+            <label>کلید API اختصاصی میزبان‌ها (هر خط: Host: Key — اختیاری؛ مقادیر ماسک‌شده حفظ می‌شوند)</label>
+            <textarea class="input mono" rows="2" x-model="editModelModal.hostRouting.hostKeysText" placeholder="DeepInfra: sk-...&#10;Together: sk-..."></textarea>
           </div>
           <div class="form-row-2">
             <div class="field">
@@ -3914,6 +4264,7 @@
               <label>نوع استراتژی</label>
               <select class="select mono" x-model="strategyRecordModal.strategy.type">
                 <option value="cheapest">cheapest — ارزان‌ترین</option>
+                <option value="free_first">free_first — اول مدل‌های رایگان</option>
                 <option value="latency_first">latency_first — کمترین تأخیر</option>
                 <option value="ordered">ordered — به ترتیب لیست</option>
                 <option value="round_robin">round_robin — چرخشی</option>
@@ -3957,6 +4308,16 @@
           <div class="field">
             <label>مدل‌ها (هر خط یا با کاما جدا کنید؛ خالی = همه)</label>
             <input type="text" class="input mono" placeholder="z-ai/glm-5.3-flash, deepseek/deepseek-chat" :value="strategyRecordModal.strategy.models?.join(', ')" @input="strategyRecordModal.strategy.models = $event.target.value.split(',').map(x => x.trim()).filter(Boolean)" />
+          </div>
+
+          <div class="field">
+            <label>کلید API اختصاصی این استراتژی (اختیاری — اگر پر شود، این کلید جایگزین کلید Provider می‌شود)</label>
+            <input type="password" class="input mono" x-model="strategyRecordModal.strategy.apiKey" placeholder="sk-... (خالی = کلید Provider / API Pool)" />
+          </div>
+
+          <div class="field">
+            <label>کلید API اختصاصی میزبان‌ها (هر خط: Host: Key — اختیاری؛ مقادیر ماسک‌شده حفظ می‌شوند)</label>
+            <textarea class="input mono" rows="2" x-model="strategyRecordModal.strategy.hostRouting.hostKeysText" placeholder="DeepInfra: sk-...&#10;Together: sk-..."></textarea>
           </div>
 
           <!-- Customer Key Issue Option -->

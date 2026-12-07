@@ -5,11 +5,14 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "dev": "PORT=3000 node server.js",
+    "dev": "node server.js --port=3000",
     "start": "node server.js",
     "build": "node -e \"console.log('LiteRoute requires no build step.')\"",
     "lint": "node --check server.js && node -e \"const fs=require('fs'),cp=require('child_process'),p=require('path');for(const d of['lib','public','test']){if(!fs.existsSync(d))continue;for(const f of fs.readdirSync(d,{recursive:true})){if(f.endsWith('.js')&&!f.includes('vendor')){cp.execFileSync(process.execPath,['--check',path.join(d,f)],{stdio:'inherit'});}}}\"",
     "test": "node test/run-tests.js"
+  },
+  "engines": {
+    "node": ">=22.19.0"
   },
   "dependencies": {
     "dotenv": "^17.2.3",
