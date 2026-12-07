@@ -1453,6 +1453,10 @@ textarea:focus-visible {
 .modal-panel {
   width: 100%;
   max-width: 540px;
+  /* Backdrop centers vertically, so a tall panel would be clipped at both ends. */
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-card);

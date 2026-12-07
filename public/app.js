@@ -56,6 +56,7 @@ function liteRouteApp() {
       provKey: false,
       editProvKey: false,
       modelApiKey: false,
+      newProvKey: false,
       usrPass: false,
     },
 
@@ -124,6 +125,7 @@ function liteRouteApp() {
       hostRouting: { mode: 'auto', sort: 'default', hostsText: '', ignoreText: '', allowFallbacks: true },
       strategyType: 'ordered',
       apiKey: '',
+      newProvider: { name: '', baseUrl: '', apiKey: '', authType: 'auto' },
       issueKey: false,
       keyName: '',
       keyCustomer: '',
@@ -4207,11 +4209,19 @@ function liteRouteApp() {
       this.busy.addModel = true;
       try {
         const split = (t) => String(t || '').split(/[\n,]/).map((s) => s.trim()).filter(Boolean);
+        let providerId = this.modelForm.providerId;
+        let inlineProvider = null;
+        if (providerId === '__new__') {
+          inlineProvider = await this.ensureInlineProvider();
+          providerId = inlineProvider.provider.id;
+          this.modelForm.providerId = providerId;
+          await this.loadState();
+        }
         const res = await this.apiFetch('/api/models', {
           method: 'POST',
           body: JSON.stringify({
             modelId: this.modelForm.modelId,
-            providerId: this.modelForm.providerId,
+            providerId,
             ownedBy: this.modelForm.ownedBy,
             contextLength: Number(this.modelForm.contextLength) || 128000,
             modality: this.modelForm.modality || 'text->text',
@@ -4240,6 +4250,12 @@ function liteRouteApp() {
         await this.loadState();
         this.activeModelId = res.model?.id || '';
         this.toast(`مدل «${modelId}» اضافه و ${res.discoveredHosts?.length || 0} میزبان بالادست کشف گردید`);
+        if (inlineProvider && inlineProvider.probeOk === false) {
+          this.toast(
+            `سایت «${inlineProvider.provider.name}» ثبت شد اما فهرست مدل‌ها خوانده نشد (${inlineProvider.probeError || 'خطای اتصال'}). درخواست‌ها با همان شناسهٔ مدل ارسال می‌شوند.`,
+            'warning'
+          );
+        }
         if (wantKey) {
           await this.issueKeyForModel(modelId, { name: keyName, customerName: keyCustomer, strategyType: keyStrategyType });
         }
@@ -4263,10 +4279,41 @@ function liteRouteApp() {
         hostRouting: { mode: 'auto', sort: 'default', hostsText: '', ignoreText: '', allowFallbacks: true },
         strategyType: 'ordered',
         apiKey: '',
+        newProvider: { name: '', baseUrl: '', apiKey: '', authType: 'auto' },
         issueKey: false,
         keyName: '',
         keyCustomer: '',
       };
+    },
+
+    // Host selection is an OpenRouter concept; a custom endpoint has only itself.
+    addModelHostRoutingVisible() {
+      if (this.modelForm.providerId === '__new__') return false;
+      const prov = (this.providers || []).find((p) => p.id === this.modelForm.providerId);
+      return prov ? Boolean(prov.supportsHostRouting) : true;
+    },
+
+    async ensureInlineProvider() {
+      const np = this.modelForm.newProvider || {};
+      const name = String(np.name || '').trim();
+      const baseUrl = String(np.baseUrl || '').trim();
+      if (!name || !baseUrl) {
+        throw new Error('برای اتصال سایت جدید، نام سرویس‌دهنده و Base URL الزامی است.');
+      }
+      const res = await this.apiFetch('/api/providers', {
+        method: 'POST',
+        body: JSON.stringify({
+          preset: 'custom',
+          name,
+          baseUrl,
+          apiKey: String(np.apiKey || '').trim(),
+          authType: np.authType || 'auto',
+        }),
+      });
+      if (!res.provider?.id) {
+        throw new Error('سرویس‌دهنده ساخته نشد.');
+      }
+      return res;
     },
 
     // A model can be handed to a customer straight away: issue a virtual key

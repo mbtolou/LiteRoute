@@ -4025,7 +4025,7 @@
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
           <div>
             <h3 style="margin: 0; font-size: 16px; font-weight: 700;">افزودن مدل جدید</h3>
-            <p class="card-subtitle" style="margin: 4px 0 0;">شناسهٔ مدل (مثلاً <span class="mono">deepseek/deepseek-v4.1-flash-1017</span> یا همان شناسه با پسوند <span class="mono">:free</span>) را بدهید؛ میزبان‌های بالادست پس از ثبت کشف می‌شوند.</p>
+            <p class="card-subtitle" style="margin: 4px 0 0;">شناسهٔ مدل (مثلاً <span class="mono">deepseek/deepseek-v4.1-flash-1017</span> یا همان شناسه با پسوند <span class="mono">:free</span>) را بدهید؛ میزبان‌های بالادست پس از ثبت کشف می‌شوند. برای سایت‌های غیر OpenRouter، در فهرست Provider گزینهٔ «اتصال سایت جدید» را انتخاب کنید.</p>
           </div>
           <button type="button" class="btn btn-secondary btn-sm" @click="addModelOpen = false">✕</button>
         </div>
@@ -4038,17 +4038,50 @@
             <span class="field-label">Provider</span>
             <select class="select" x-model="modelForm.providerId" :disabled="!isAdmin">
               <option value="">خودکار (بر اساس نام سرویس‌دهنده)</option>
+              <option value="__new__">＋ اتصال سایت جدید (غیر OpenRouter)…</option>
               <template x-for="p in providers" :key="p.id">
                 <option :value="p.id" x-text="p.name + (p.enabled === false ? ' — غیرفعال' : '')"></option>
               </template>
             </select>
           </label>
+          <div x-show="modelForm.providerId === '__new__'" x-cloak style="grid-column: 1 / -1; border: 1px dashed var(--border-strong); border-radius: 10px; padding: 12px; display: grid; gap: 11px;">
+            <span class="meta-line" style="font-size: 11.5px;">
+              برای هر سایت سازگار با OpenAI کافی است آدرس را بدهید؛ مثلاً برای
+              <span class="mono">https://api-sf1-cdn.deploy.com/api/v1/chat/completions</span> همین مقدار را هم (با یا بدون انتهٔ درخواست) وارد کنید — LiteRoute خود انتهٔ <span class="mono">/chat/completions</span> را اضافه می‌کند.
+            </span>
+            <label>
+              <span class="field-label">نام سرویس‌دهندهٔ جدید *</span>
+              <input type="text" class="input mono" x-model="modelForm.newProvider.name" placeholder="deploy-cdn" autocomplete="off" :disabled="!isAdmin" />
+            </label>
+            <label>
+              <span class="field-label">Base URL *</span>
+              <input type="text" class="input mono" dir="ltr" x-model="modelForm.newProvider.baseUrl" placeholder="https://api.example.com/api/v1" autocomplete="off" :disabled="!isAdmin" />
+            </label>
+            <label>
+              <span class="field-label">کلید API سایت</span>
+              <div style="display: flex; gap: 6px; align-items: center;">
+                <input class="input mono" style="flex: 1;" dir="ltr" autocomplete="new-password" :type="showSecrets.newProvKey ? 'text' : 'password'" x-model="modelForm.newProvider.apiKey" placeholder="sk-..." :disabled="!isAdmin" />
+                <button type="button" class="btn btn-secondary btn-sm" @click="showSecrets.newProvKey = !showSecrets.newProvKey" x-text="showSecrets.newProvKey ? 'پنهان' : 'نمایش'"></button>
+              </div>
+            </label>
+            <label>
+              <span class="field-label">نوع احراز هویت</span>
+              <select class="select mono" x-model="modelForm.newProvider.authType" :disabled="!isAdmin">
+                <option value="auto">خودکار (Bearer)</option>
+                <option value="bearer">Bearer Token</option>
+                <option value="x-api-key">x-api-key</option>
+                <option value="api-key">api-key</option>
+                <option value="anthropic">Anthropic</option>
+                <option value="none">بدون کلید</option>
+              </select>
+            </label>
+          </div>
           <label>
             <span class="field-label">مالک (ownedBy)</span>
             <input type="text" class="input mono" x-model="modelForm.ownedBy" placeholder="مثلاً deepseek" :disabled="!isAdmin" />
           </label>
           <label>
-            <span class="field-label">پنجرهٔ контекст</span>
+            <span class="field-label">پنجرهٔ کانتکست</span>
             <input type="number" min="1" class="input mono" x-model.number="modelForm.contextLength" :disabled="!isAdmin" />
           </label>
           <label>
@@ -4080,42 +4113,44 @@
             <input type="checkbox" x-model="modelForm.isFree" :disabled="!isAdmin" />
             <span class="field-label" style="margin: 0;">مدل رایگان (پسوند <span class="mono">:free</span>)</span>
           </label>
-          <label>
-            <span class="field-label">حالت انتخاب میزبان</span>
-            <select class="select" x-model="modelForm.hostRouting.mode" :disabled="!isAdmin">
-              <option value="auto">خودکار</option>
-              <option value="only">فقط میزبان‌های انتخابی</option>
-              <option value="order">ترتیب دستی با جایگزین</option>
-            </select>
-          </label>
-          <label>
-            <span class="field-label">مرتب‌سازی میزبان</span>
-            <select class="select" x-model="modelForm.hostRouting.sort" :disabled="!isAdmin">
-              <option value="default">پیش‌فرض</option>
-              <option value="price">قیمت</option>
-              <option value="latency">تأخیر</option>
-              <option value="throughput">پرفکتوری</option>
-            </select>
-          </label>
-          <label>
-            <span class="field-label">میزبان‌های مجاز (با , جدا کنید)</span>
-            <input type="text" class="input mono" x-model="modelForm.hostRouting.hostsText" placeholder="NVIDIA, DeepInfra" :disabled="!isAdmin" />
-          </label>
-          <label>
-            <span class="field-label">میزبان‌های ردشده</span>
-            <input type="text" class="input mono" x-model="modelForm.hostRouting.ignoreText" placeholder="Fireworks" :disabled="!isAdmin" />
-          </label>
+          <div x-show="addModelHostRoutingVisible()" x-cloak style="grid-column: 1 / -1; display: grid; gap: 13px;">
+            <label>
+              <span class="field-label">حالت انتخاب میزبان</span>
+              <select class="select" x-model="modelForm.hostRouting.mode" :disabled="!isAdmin">
+                <option value="auto">خودکار</option>
+                <option value="only">فقط میزبان‌های انتخابی</option>
+                <option value="order">ترتیب دستی با جایگزین</option>
+              </select>
+            </label>
+            <label>
+              <span class="field-label">مرتب‌سازی میزبان</span>
+              <select class="select" x-model="modelForm.hostRouting.sort" :disabled="!isAdmin">
+                <option value="default">پیش‌فرض</option>
+                <option value="price">قیمت</option>
+                <option value="latency">تأخیر</option>
+                <option value="throughput">پرفکتوری</option>
+              </select>
+            </label>
+            <label>
+              <span class="field-label">میزبان‌های مجاز (با , جدا کنید)</span>
+              <input type="text" class="input mono" x-model="modelForm.hostRouting.hostsText" placeholder="NVIDIA, DeepInfra" :disabled="!isAdmin" />
+            </label>
+            <label>
+              <span class="field-label">میزبان‌های ردشده</span>
+              <input type="text" class="input mono" x-model="modelForm.hostRouting.ignoreText" placeholder="Fireworks" :disabled="!isAdmin" />
+            </label>
+            <label style="display: flex; align-items: center; gap: 8px;">
+              <input type="checkbox" x-model="modelForm.hostRouting.allowFallbacks" :disabled="!isAdmin" />
+              <span class="field-label" style="margin: 0;">اجازهٔ میزبان‌های جایگزین</span>
+            </label>
+          </div>
           <label>
             <span class="field-label">کلید API این مدل (اختیاری)</span>
             <div style="display: flex; gap: 6px; align-items: center;">
-              <input class="input mono" style="flex: 1;" autocomplete="new-password" :type="showSecrets.modelApiKey ? 'text' : 'password'" x-model="modelForm.apiKey" placeholder="sk-or-..." :disabled="!isAdmin" />
+              <input class="input mono" style="flex: 1;" dir="ltr" autocomplete="new-password" :type="showSecrets.modelApiKey ? 'text' : 'password'" x-model="modelForm.apiKey" placeholder="sk-..." :disabled="!isAdmin" />
               <button type="button" class="btn btn-secondary btn-sm" @click="showSecrets.modelApiKey = !showSecrets.modelApiKey" x-text="showSecrets.modelApiKey ? 'پنهان' : 'نمایش'"></button>
             </div>
             <span class="meta-line" style="font-size: 11px;">اگر خالی بماند، کلید Provider یا استراتژی استفاده می‌شود.</span>
-          </label>
-          <label style="display: flex; align-items: center; gap: 8px;">
-            <input type="checkbox" x-model="modelForm.hostRouting.allowFallbacks" :disabled="!isAdmin" />
-            <span class="field-label" style="margin: 0;">اجازهٔ میزبان‌های جایگزین</span>
           </label>
 
           <div style="grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: 12px; margin-top: 4px;">

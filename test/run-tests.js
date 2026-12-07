@@ -2703,6 +2703,291 @@ const stream = await openrouter.chat.send({
       fs.rmSync(env18.dir, { recursive: true, force: true });
     }
   });
+
+  await t.test('19. Context-window routing: preemptive skip, overflow escalation, fail-fast & cross-strategy fallback', async () => {
+    const env19 = createTempEnv();
+    const mock19 = createMockProviderServer({
+      name: 'or-mock-19',
+      expectedKeys: ['sk-or-valid-19'],
+      models: [
+        { id: 'tiny/model', pricing: { prompt: '0.000001', completion: '0.000002' }, context_length: 2048 },
+        { id: 'small/model', pricing: { prompt: '0.000002', completion: '0.000004' }, context_length: 8192 },
+        { id: 'big/model', pricing: { prompt: '0.000004', completion: '0.000008' }, context_length: 256000 },
+        { id: 'unknown/model', pricing: { prompt: '0.000003', completion: '0.000006' } },
+      ],
+      // small/model advertises 8192 but only really holds 4096, which is exactly
+      // the stale-catalog situation the reactive path has to survive.
+      contextLimits: { 'tiny/model': 2048, 'small/model': 4096 },
+    });
+    const orSrv19 = await mock19.start(0);
+    const appSrv19 = await startHttp(env19.app);
+    const hdr19 = { 'Content-Type': 'application/json', 'X-Master-Key': env19.masterKey };
+    const bigPrompt = 'پ'.repeat(20000);
+
+    const createKey = async (name, payload) => {
+      const res = await fetch(`${appSrv19.baseUrl}/api/keys`, {
+        method: 'POST',
+        headers: hdr19,
+        body: JSON.stringify({ name, ...payload }),
+      });
+      assert.equal(res.status, 201, `key ${name} must be created`);
+      return (await res.json()).key;
+    };
+    const chat = async (token, content) => {
+      const res = await fetch(`${appSrv19.baseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ model: 'auto', messages: [{ role: 'user', content }] }),
+      });
+      return { status: res.status, data: await res.json() };
+    };
+    const loadState = async () =>
+      (await (await fetch(`${appSrv19.baseUrl}/api/state`, { headers: hdr19 })).json());
+
+    try {
+      await fetch(`${appSrv19.baseUrl}/api/auth/setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'LiteRoute' },
+        body: JSON.stringify({
+          masterKey: env19.masterKey,
+          provider: {
+            preset: 'openrouter',
+            name: 'openrouter',
+            baseUrl: orSrv19.baseUrl,
+            apiKey: 'sk-or-valid-19',
+          },
+          assistantModel: 'openrouter/big/model',
+        }),
+      });
+
+      // 1. Preemptive: a model that cannot hold the prompt is never called.
+      mock19.state.requestLog.length = 0;
+      const tinyFirst = await createKey('ctx-preemptive', {
+        strategy: { type: 'ordered', models: ['openrouter/tiny/model', 'openrouter/big/model'] },
+      });
+      const oversized = await chat(tinyFirst.token, bigPrompt);
+      assert.equal(oversized.status, 200);
+      assert.equal(oversized.data.model, 'big/model', 'an oversized prompt must land on a model that can hold it');
+      assert.ok(
+        !mock19.state.requestLog.some((r) => r.model === 'tiny/model'),
+        'a declared 2048-token window must not be offered a ~5000-token prompt'
+      );
+      const rerouted = (await loadState()).recentEvents.filter((e) => e.type === 'context_rerouted');
+      assert.ok(rerouted.length > 0, 'the rerouting must be visible in the console');
+
+      const normalRun = await chat(tinyFirst.token, 'یک کلمه');
+      assert.equal(normalRun.status, 200);
+      assert.equal(normalRun.data.model, 'tiny/model', 'context filtering must stay silent for small requests');
+
+      // 2. Reactive: the upstream contradicts its own advertised window.
+      const smallOnly = await createKey('ctx-overflow-only', {
+        strategy: { type: 'ordered', models: ['openrouter/small/model'] },
+      });
+      const overflowed = await chat(smallOnly.token, bigPrompt);
+      assert.equal(overflowed.status, 400, 'the upstream context error must reach the client');
+      const orCircuit = (await loadState()).circuits.find((c) => c.providerName === 'openrouter');
+      assert.equal(orCircuit.failures, 0, 'an oversized prompt is not evidence of an unhealthy provider');
+
+      const smallThenBig = await createKey('ctx-escalate', {
+        strategy: { type: 'ordered', models: ['openrouter/small/model', 'openrouter/big/model'] },
+      });
+      const escalatedRun = await chat(smallThenBig.token, bigPrompt);
+      assert.equal(escalatedRun.status, 200);
+      assert.equal(escalatedRun.data.model, 'big/model', 'the retry must move to a bigger window, not the same model');
+      assert.ok(
+        (await loadState()).recentEvents.some((e) => e.type === 'context_escalated'),
+        'the overflow-driven switch must be reported'
+      );
+
+      // 3. Nothing in the key can hold it: fail fast instead of burning attempts.
+      const tinyOnly = await createKey('ctx-impossible', {
+        strategy: { type: 'ordered', models: ['openrouter/tiny/model'] },
+      });
+      const impossible = await chat(tinyOnly.token, bigPrompt);
+      assert.equal(impossible.status, 400);
+      assert.equal(impossible.data.error.code, 'context_too_large');
+      assert.match(impossible.data.error.message, /context/);
+
+      // 4. Undeclared windows are never blocked by metadata.
+      const unknownKey = await createKey('ctx-unknown', {
+        strategy: { type: 'ordered', models: ['openrouter/unknown/model'] },
+      });
+      const unknownRun = await chat(unknownKey.token, bigPrompt);
+      assert.equal(unknownRun.status, 200, 'a model without a declared context window stays routable');
+
+      // 5. The admin-configured strategy chain rescues the request.
+      const wideRes = await fetch(`${appSrv19.baseUrl}/api/strategies`, {
+        method: 'POST',
+        headers: hdr19,
+        body: JSON.stringify({ name: 'wide-strategy', strategy: { type: 'ordered', models: ['openrouter/big/model'] } }),
+      });
+      assert.equal(wideRes.status, 201);
+      const wide = (await wideRes.json()).strategy;
+      const narrowRes = await fetch(`${appSrv19.baseUrl}/api/strategies`, {
+        method: 'POST',
+        headers: hdr19,
+        body: JSON.stringify({ name: 'narrow-strategy', strategy: { type: 'ordered', models: ['openrouter/tiny/model'] } }),
+      });
+      assert.equal(narrowRes.status, 201);
+      const narrow = (await narrowRes.json()).strategy;
+      const patchRes = await fetch(`${appSrv19.baseUrl}/api/strategies/${narrow.id}`, {
+        method: 'PATCH',
+        headers: hdr19,
+        body: JSON.stringify({ fallbackStrategyId: wide.id }),
+      });
+      assert.equal(patchRes.status, 200);
+
+      const chainedKey = await createKey('ctx-chain', { strategyId: narrow.id });
+      const chainRun = await chat(chainedKey.token, bigPrompt);
+      assert.equal(chainRun.status, 200, 'a fallback strategy holding a bigger window must rescue the request');
+      assert.equal(chainRun.data.model, 'big/model');
+      assert.ok(
+        (await loadState()).recentEvents.some(
+          (e) => e.type === 'context_rerouted' && String(e.message || '').includes('استراتژی جایگزین')
+        ),
+        'escalating outside the strategy must name the strategy it came from'
+      );
+
+      // Budgets and accounting stay with the original strategy.
+      const chainReport = await (
+        await fetch(`${appSrv19.baseUrl}/api/usage/report?groupBy=model&keyId=${chainedKey.id}`, { headers: hdr19 })
+      ).json();
+      assert.ok(
+        chainReport.grouped.some((g) => g.axisValue === 'big/model' && g.successCount > 0),
+        'the escalated call must be attributed to the model that answered'
+      );
+      assert.ok(
+        !chainReport.grouped.some((g) => g.axisValue === 'tiny/model'),
+        'a model dropped for lack of context must not appear in the ledger'
+      );
+    } finally {
+      await appSrv19.close();
+      await mock19.stop();
+      fs.rmSync(env19.dir, { recursive: true, force: true });
+    }
+  });
+
+  await t.test('20. Non-OpenRouter endpoints: pasted curl URL, unlisted curated model & reachable modal fields', async () => {
+    const env20 = createTempEnv();
+    const mock20 = createMockProviderServer({
+      name: 'cdn-mock-20',
+      expectedKeys: ['sk-cdn-20'],
+      models: [{ id: 'listed/model', pricing: { prompt: '0.000001', completion: '0.000002' }, context_length: 32768 }],
+    });
+    const cdn20 = await mock20.start(0);
+    const appSrv20 = await startHttp(env20.app);
+    const hdr20 = { 'Content-Type': 'application/json', 'X-Master-Key': env20.masterKey };
+    const unlistedModelId = 'deepseek-ai/deepseek-v4.1-flash-1017';
+
+    try {
+      // 1. The full curl URL collapses to its base path so the endpoint is not doubled.
+      const provRes = await fetch(`${appSrv20.baseUrl}/api/providers`, {
+        method: 'POST',
+        headers: hdr20,
+        body: JSON.stringify({
+          preset: 'custom',
+          name: 'cdn20',
+          baseUrl: `${cdn20.baseUrl}/chat/completions`,
+          apiKey: 'sk-cdn-20',
+          authType: 'bearer',
+        }),
+      });
+      assert.equal(provRes.status, 201);
+      const provBody = await provRes.json();
+      assert.equal(provBody.provider.preset, 'custom');
+      assert.equal(
+        provBody.provider.baseUrl,
+        cdn20.baseUrl,
+        'a pasted /chat/completions URL must be stored as the base URL'
+      );
+      assert.equal(provBody.probeOk, true, 'the custom endpoint must be reachable through /v1/models');
+
+      // 2. A curated model the endpoint does not advertise is still routable.
+      const modelRes = await fetch(`${appSrv20.baseUrl}/api/models`, {
+        method: 'POST',
+        headers: hdr20,
+        body: JSON.stringify({
+          modelId: unlistedModelId,
+          providerId: provBody.provider.id,
+          contextLength: 163840,
+          promptPricePerMillion: 0.25,
+          completionPricePerMillion: 1,
+          strategyType: 'ordered',
+          discoverHosts: true,
+        }),
+      });
+      assert.equal(modelRes.status, 201);
+      const curated = (await modelRes.json()).model;
+      assert.equal(curated.providerId, provBody.provider.id);
+
+      const createKey = async (name, strategy) => {
+        const res = await fetch(`${appSrv20.baseUrl}/api/keys`, {
+          method: 'POST',
+          headers: hdr20,
+          body: JSON.stringify({ name, strategy }),
+        });
+        assert.equal(res.status, 201, `key ${name} must be created`);
+        return (await res.json()).key;
+      };
+      const chat = async (token, model) => {
+        const res = await fetch(`${appSrv20.baseUrl}/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ model, messages: [{ role: 'user', content: 'سلام' }] }),
+        });
+        return { status: res.status, data: await res.json() };
+      };
+
+      const pinnedKey = await createKey('cdn20-pinned', {
+        type: 'ordered',
+        models: [unlistedModelId],
+        ignore_client_model: true,
+      });
+      mock20.state.requestLog.length = 0;
+      const pinnedRun = await chat(pinnedKey.token, 'auto');
+      assert.equal(pinnedRun.status, 200, JSON.stringify(pinnedRun.data));
+      assert.equal(pinnedRun.data.model, unlistedModelId);
+      const sent = mock20.state.requestLog[mock20.state.requestLog.length - 1];
+      assert.equal(sent.endpoint, 'chat');
+      assert.equal(sent.apiKeyUsed, 'sk-cdn-20', 'the custom provider key must authorize the upstream call');
+      assert.equal(sent.hostRouting, null, 'host routing must stay out of non-OpenRouter payloads');
+
+      // 3. Naming the model from the client resolves through the curated record.
+      const openKey = await createKey('cdn20-open', { type: 'ordered', models: [unlistedModelId] });
+      const namedRun = await chat(openKey.token, unlistedModelId);
+      assert.equal(namedRun.status, 200, JSON.stringify(namedRun.data));
+      assert.equal(namedRun.data.model, unlistedModelId);
+
+      // 4. The add-model dialog must scroll and must offer the custom-site entry.
+      const styleCss = fs.readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
+      const panelRule = styleCss.slice(
+        styleCss.indexOf('.modal-panel {'),
+        styleCss.indexOf('.toast-stack {')
+      );
+      assert.ok(panelRule.includes('max-height'), 'modal panels must be height-capped');
+      assert.ok(panelRule.includes('overflow-y: auto'), 'modal panels must scroll instead of overflowing');
+
+      const indexHtml = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+      assert.ok(indexHtml.includes("value=\"__new__\""), 'the provider select must offer a new non-OpenRouter site');
+      assert.ok(
+        indexHtml.includes("modelForm.providerId === '__new__'"),
+        'the inline base-URL/key fields must be tied to that option'
+      );
+      assert.ok(indexHtml.includes('addModelHostRoutingVisible()'), 'host options must hide for custom endpoints');
+
+      const appJs = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+      assert.ok(appJs.includes('async ensureInlineProvider('), 'the model form must be able to create a provider');
+      assert.equal(
+        (appJs.match(/newProvider: \{ name: '', baseUrl: '', apiKey: '', authType: 'auto' \}/g) || []).length,
+        2,
+        'the inline provider form must be reset together with the model form'
+      );
+    } finally {
+      await appSrv20.close();
+      await mock20.stop();
+      fs.rmSync(env20.dir, { recursive: true, force: true });
+    }
+  });
 });
 
 
