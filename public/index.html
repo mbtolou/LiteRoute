@@ -731,7 +731,8 @@
                       </label>
                     </template>
                     <template x-if="f.type === 'select'">
-                      <select class="select" style="width: 100%;" x-model="cmd.form[f.key]" @change="f.key === 'preset' && onCmdPresetChange()">
+                      <select class="select" style="width: 100%;" x-model="cmd.form[f.key]" :disabled="cmd.busy || f.locked" @change="f.key === 'preset' && onCmdPresetChange()">
+                        <option value="" x-show="!f.options.some((o) => String(o.value) === String(cmd.form[f.key]))" x-text="f.emptyLabel || '— انتخاب کنید —'"></option>
                         <template x-for="o in f.options" :key="o.value">
                           <option :value="o.value" x-text="o.label"></option>
                         </template>
@@ -772,6 +773,7 @@
                         </template>
                         <template x-if="f.type === 'select'">
                           <select class="select" style="width: 100%;" x-model="cmd.form[f.key]">
+                            <option value="" x-show="!f.options.some((o) => String(o.value) === String(cmd.form[f.key]))">— انتخاب کنید —</option>
                             <template x-for="o in f.options" :key="o.value">
                               <option :value="o.value" x-text="o.label"></option>
                             </template>

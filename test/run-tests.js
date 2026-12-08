@@ -3018,11 +3018,118 @@ const stream = await openrouter.chat.send({
         2,
         'the inline provider form must be reset together with the model form'
       );
+
+      // 5. A pasted curl is read by its explicit model field. The request URL's
+      // own path must never become an org/model id, and an unregistered host must
+      // not silently bind the model to another provider (OpenRouter).
+      const { parseCommand } = await import('../lib/commands.js');
+      const curl = [
+        `curl --location '${cdn20.baseUrl}/api/v1/chat/completions' \\`,
+        `--header 'authorization: Bearer <YOUR_SECRET_KEY_HERE>' \\`,
+        `--header 'Content-Type: application/json' \\`,
+        `--data '{"model": "${unlistedModelId}", "messages": []}'`,
+      ].join('\n');
+      const curlCtx = {
+        providers: [{ id: 'or-20', name: 'openrouter', preset: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1' }],
+        modelCatalog: [],
+      };
+      const curlCmd = parseCommand(curl, curlCtx);
+      assert.equal(curlCmd.intent, 'model');
+      assert.equal(
+        curlCmd.fields.find((f) => f.key === 'modelId').value,
+        unlistedModelId,
+        'the model must come from the explicit model field, never from the URL path'
+      );
+      assert.equal(
+        curlCmd.fields.find((f) => f.key === 'providerId').value,
+        '',
+        'a URL for an unregistered host must not fall back to another provider'
+      );
+      assert.ok(
+        !curlCmd.missing.includes('providerId'),
+        'an unregistered host is created automatically, so it must not be reported missing'
+      );
+      assert.equal(
+        curlCmd.fields.find((f) => f.key === 'baseUrl').value,
+        `${cdn20.baseUrl}/api/v1`,
+        'the auto-created provider must be built from the pasted base URL'
+      );
+      assert.ok(
+        curlCmd.fields.find((f) => f.key === 'providerName').value,
+        'the auto-created provider needs a host-derived name'
+      );
+
+      // 6. The provider's preset/name/baseUrl come from the pasted URL's host,
+      // and a base64 key on its labeled line is picked up.
+      const newProvCmd = parseCommand(
+        `یک provider جدید برای ${cdn20.baseUrl}/api/v1/chat/completions اضافه کن\napi-key: +KTLZgC9B6KTr1u5ePknfQ==`,
+        { providers: [], modelCatalog: [] }
+      );
+      assert.equal(newProvCmd.intent, 'provider');
+      const newProvField = (k) => newProvCmd.fields.find((f) => f.key === k).value;
+      assert.equal(newProvField('preset'), 'custom', 'an unlisted host is a custom provider, not OpenRouter/DeepSeek');
+      assert.equal(newProvField('baseUrl'), `${cdn20.baseUrl}/api/v1`, 'the endpoint suffix is stripped');
+      assert.equal(newProvField('apiKey'), '+KTLZgC9B6KTr1u5ePknfQ==', 'a labeled base64 key is recognized');
+      assert.deepEqual(newProvCmd.missing, []);
     } finally {
       await appSrv20.close();
       await mock20.stop();
       fs.rmSync(env20.dir, { recursive: true, force: true });
     }
+  });
+
+  await t.test('21. A request URL is never accepted as a model id (assistant + catalog)', async () => {
+    const { looksLikeWebAddress, providerNameFromUrl } = await import('../lib/model-resolver.js');
+    assert.equal(looksLikeWebAddress('api-sf1-cdn.deploy.com/api'), true, 'a host/path is a web address');
+    assert.equal(looksLikeWebAddress('https://api-sf1-cdn.deploy.com/api/v1'), true);
+    assert.equal(looksLikeWebAddress('deepseek-ai/deepseek-v4.1-flash-1017'), false, 'org/slug stays a model');
+    assert.equal(looksLikeWebAddress('meta-llama/llama-3.1-8b-instruct'), false);
+    assert.equal(providerNameFromUrl('https://api-sf1-cdn.deploy.com/api/v1'), 'deploy');
+
+    // The catalog refuses an address, whichever path submitted it.
+    const { curateStaticModel } = await import('../lib/registry.js');
+    const bareConfig = { providers: [], staticModels: [], staticHosts: [] };
+    await assert.rejects(
+      () => curateStaticModel(bareConfig, { modelId: 'api-sf1-cdn.deploy.com/api', discoverHosts: false }),
+      /آدرس وب/,
+      'curateStaticModel must reject a URL-shaped model id'
+    );
+    assert.equal((bareConfig.staticModels || []).length, 0, 'no catalog record is written for an address');
+
+    // The assistant's deterministic extractor reads the curl's model field, names
+    // the unlisted host "deploy" and keeps the endpoint out of the base URL.
+    const { runConfigAssistant, validateProposal } = await import('../lib/config-assistant.js');
+    const storage = {
+      getConfig: () => ({ providers: [], keys: [], strategies: [], staticModels: [], settings: {} }),
+    };
+    const curl = [
+      `curl --location 'https://api-sf1-cdn.deploy.com/api/v1/chat/completions' \\`,
+      `--header 'authorization: Bearer <YOUR_SECRET_KEY_HERE>' \\`,
+      `--header 'Content-Type: application/json' \\`,
+      `--data '{"model": "deepseek-ai/deepseek-v4.1-flash-1017", "messages": []}'`,
+      'api-key: +KTLZgC9B6KTr1u5ePknfQ==',
+    ].join('\n');
+    const assistant = await runConfigAssistant({ storage, message: curl });
+    assert.equal(assistant.ok, true);
+    assert.equal(assistant.proposal?.action, 'setup_agent', 'a full curl is handled without the LLM');
+    assert.equal(assistant.proposal.payload.targetModel, 'deepseek-ai/deepseek-v4.1-flash-1017');
+    assert.equal(assistant.proposal.payload.provider.name, 'deploy', 'provider name comes from the host, not the model org');
+    assert.equal(assistant.proposal.payload.provider.preset, 'custom');
+    assert.equal(assistant.proposal.payload.provider.baseUrl, 'https://api-sf1-cdn.deploy.com/api/v1');
+
+    // A proposal carrying the URL as a model id is rejected (the repair prompt
+    // then replaces it with the user's model field).
+    const badProposal = {
+      action: 'setup_agent',
+      payload: {
+        provider: { name: 'deploy', preset: 'custom', baseUrl: 'https://api-sf1-cdn.deploy.com/api/v1', apiKey: 'k' },
+        key: { name: 'deploy-agent', models: ['deploy/api-sf1-cdn.deploy.com/api'] },
+      },
+      explanation_fa: 'x',
+    };
+    const v = validateProposal(badProposal, { providers: [], keys: [], settings: {} });
+    assert.equal(v.valid, false);
+    assert.ok(v.errors.some((e) => /آدرس وب/.test(e)), 'the URL model id must be reported');
   });
 });
 

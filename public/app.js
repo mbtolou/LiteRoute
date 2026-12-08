@@ -2417,6 +2417,11 @@ function liteRouteApp() {
           body: {
             modelId: f.modelId,
             providerId: f.providerId,
+            // A host the wizard does not know yet: the server builds this provider
+            // from the pasted base URL instead of rejecting the model.
+            baseUrl: f.baseUrl || '',
+            providerName: f.providerName || '',
+            apiKey: f.apiKey || '',
             ownedBy: f.ownedBy || '',
             isFree: Boolean(f.isFree),
             contextLength: Number(f.contextLength) || 128000,
@@ -2485,7 +2490,7 @@ function liteRouteApp() {
         });
         const detail =
           this.cmd.parsed?.intent === 'model'
-            ? `${(res.discoveredHosts || []).length} میزبان بالادست کشف شد.`
+            ? `${res.provider?.name ? `سرویس‌دهندهٔ «${res.provider.name}» ساخته شد و ` : ''}${(res.discoveredHosts || []).length} میزبان بالادست کشف شد.`
             : this.cmd.parsed?.intent === 'provider'
               ? res.probeOk === false
                 ? 'ثبت شد اما تست اتصال ناموفق بود — کلید/پروکسی را بررسی کنید.'

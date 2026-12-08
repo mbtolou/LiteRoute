@@ -5,7 +5,7 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
-    "dev": "node server.js --port=3000",
+    "dev": "node --watch server.js --port=3000",
     "start": "node server.js",
     "build": "node -e \"console.log('LiteRoute requires no build step.')\"",
     "lint": "node --check server.js && node -e \"const fs=require('fs'),cp=require('child_process'),p=require('path');for(const d of['lib','public','test']){if(!fs.existsSync(d))continue;for(const f of fs.readdirSync(d,{recursive:true})){if(f.endsWith('.js')&&!f.includes('vendor')){cp.execFileSync(process.execPath,['--check',path.join(d,f)],{stdio:'inherit'});}}}\"",
