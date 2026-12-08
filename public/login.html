@@ -506,7 +506,7 @@
                       </div>
                       <div class="field">
                         <label for="wiz-url">آدرس Base URL</label>
-                        <input id="wiz-url" class="input mono" type="url" x-model="wizProvider.baseUrl" @dblclick="fillSampleWizardProvider()" placeholder="https://api.example.com/v1" />
+                        <input id="wiz-url" class="input mono" type="url" x-model="wizProvider.baseUrl" @input="onWizardUrlInput()" @dblclick="fillSampleWizardProvider()" placeholder="https://api.example.com/v1" />
                       </div>
                       <div class="field">
                         <label for="wiz-key">کلید API</label>
@@ -1002,6 +1002,49 @@
             if (p) {
               this.wizProvider.baseUrl = p.baseUrl;
               this.wizProvider.name = p.id === 'custom' ? 'custom-api' : p.id;
+            }
+          },
+
+          // A typed URL decides the preset so a non-OpenRouter gateway is never
+          // saved under the OpenRouter preset (which runs OpenRouter-only probes).
+          onWizardUrlInput() {
+            const clean = String(this.wizProvider.baseUrl || '').trim().toLowerCase().replace(/\/+$/, '');
+            if (!clean) return;
+            const exact = this.presets.find(
+              (p) => p.baseUrl && clean === String(p.baseUrl).toLowerCase().replace(/\/+$/, '')
+            );
+            let inferred = exact ? exact.id : '';
+            if (!inferred) {
+              let host = '';
+              try {
+                host = new URL(String(this.wizProvider.baseUrl).trim()).hostname.toLowerCase();
+              } catch {
+                host = '';
+              }
+              const hostMap = {
+                'api.openai.com': 'openai',
+                'api.anthropic.com': 'anthropic',
+                'generativelanguage.googleapis.com': 'gemini',
+                'openrouter.ai': 'openrouter',
+                'api.deepseek.com': 'deepseek',
+                'api.groq.com': 'groq',
+                'api.mistral.ai': 'mistral',
+                'api.x.ai': 'xai',
+                'api.together.xyz': 'together',
+                'api.fireworks.ai': 'fireworks',
+                'api.cerebras.ai': 'cerebras',
+                'open.bigmodel.cn': 'zai',
+                'api.perplexity.ai': 'perplexity',
+              };
+              inferred = hostMap[host] || '';
+            }
+            const isPresetName = this.presets.some((p) => p.id === this.wizProvider.name);
+            if (inferred && inferred !== this.wizProvider.preset) {
+              this.wizProvider.preset = inferred;
+              if (isPresetName) this.wizProvider.name = inferred === 'custom' ? 'custom-api' : inferred;
+            } else if (!inferred && this.wizProvider.preset === 'openrouter') {
+              this.wizProvider.preset = 'custom';
+              if (isPresetName) this.wizProvider.name = 'custom-api';
             }
           },
 

@@ -2902,6 +2902,37 @@ const stream = await openrouter.chat.send({
       );
       assert.equal(provBody.probeOk, true, 'the custom endpoint must be reachable through /v1/models');
 
+      // 1b. A public non-OpenRouter URL must never be saved under the openrouter
+      // preset: it would run OpenRouter-only probes (/auth/key) against it.
+      const mislabeledRes = await fetch(`${appSrv20.baseUrl}/api/providers`, {
+        method: 'POST',
+        headers: hdr20,
+        body: JSON.stringify({
+          preset: 'openrouter',
+          name: 'mislabeled-20',
+          baseUrl: 'https://api.example.com/v1',
+          apiKey: 'sk-any',
+        }),
+      });
+      assert.equal(mislabeledRes.status, 201);
+      const mislabeled = (await mislabeledRes.json()).provider;
+      assert.equal(
+        mislabeled.preset,
+        'custom',
+        'an openrouter preset with a foreign public URL must be saved as custom'
+      );
+      const privateOrRes = await fetch(`${appSrv20.baseUrl}/api/providers`, {
+        method: 'POST',
+        headers: hdr20,
+        body: JSON.stringify({ preset: 'openrouter', name: 'or-private-20', baseUrl: cdn20.baseUrl }),
+      });
+      assert.equal(privateOrRes.status, 201);
+      assert.equal(
+        (await privateOrRes.json()).provider.preset,
+        'openrouter',
+        'private hosts keep the explicit preset (local OpenRouter-compatible clones)'
+      );
+
       // 2. A curated model the endpoint does not advertise is still routable.
       const modelRes = await fetch(`${appSrv20.baseUrl}/api/models`, {
         method: 'POST',
@@ -2977,6 +3008,11 @@ const stream = await openrouter.chat.send({
 
       const appJs = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
       assert.ok(appJs.includes('async ensureInlineProvider('), 'the model form must be able to create a provider');
+      assert.ok(appJs.includes('inferPresetForUrl('), 'a typed URL must steer the preset away from openrouter');
+      assert.ok(
+        fs.readFileSync(new URL('../public/login.html', import.meta.url), 'utf8').includes('onWizardUrlInput()'),
+        'the wizard base-URL field must re-infer the preset on input'
+      );
       assert.equal(
         (appJs.match(/newProvider: \{ name: '', baseUrl: '', apiKey: '', authType: 'auto' \}/g) || []).length,
         2,

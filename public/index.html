@@ -15,6 +15,7 @@
           <div class="brand-lockup">
             <div class="brand-mark">LR</div>
             <span class="brand-title">LiteRoute</span>
+            <span class="version-badge num" x-show="version" x-text="'v' + (version || '')" title="نسخه LiteRoute"></span>
           </div>
           <button type="button" class="btn btn-secondary btn-sm mobile-menu-btn" @click="sidebarOpen = false">×</button>
         </div>
@@ -1141,7 +1142,7 @@
                 <div class="form-row-2">
                   <div class="field">
                     <label for="prov-url">آدرس Base URL</label>
-                    <input id="prov-url" class="input mono" type="url" x-model="providerForm.baseUrl" @dblclick="fillSampleProviderForm()" required placeholder="https://api.openai.com/v1" title="دابل‌کلیک برای درج نمونه معتبر" :disabled="!isAdmin" />
+                    <input id="prov-url" class="input mono" type="url" x-model="providerForm.baseUrl" @input="onProviderUrlInput()" @dblclick="fillSampleProviderForm()" required placeholder="https://api.openai.com/v1" title="دابل‌کلیک برای درج نمونه معتبر" :disabled="!isAdmin" />
                   </div>
                   <div class="field">
                     <label for="prov-key">کلید API (ذخیره‌ی امن سمت سرور)</label>
@@ -3286,7 +3287,7 @@
             <div class="form-row-2">
               <div class="field">
                 <label for="edit-prov-url">آدرس Base URL</label>
-                <input id="edit-prov-url" class="input mono" type="url" x-model="editProviderModal.baseUrl" required />
+                <input id="edit-prov-url" class="input mono" type="url" x-model="editProviderModal.baseUrl" @input="onEditProviderUrlInput()" required />
               </div>
               <div class="field">
                 <label for="edit-prov-key">کلید API اصلی جدید (خالی = حفظ کلید فعلی)</label>

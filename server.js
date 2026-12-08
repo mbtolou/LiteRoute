@@ -9,6 +9,7 @@ import { UsageTracker } from './lib/usage.js';
 import { ProxyEngine } from './lib/proxy.js';
 import { createAdminRouter } from './lib/admin.js';
 import { createMockProviderServer } from './lib/mock.js';
+import { getAppVersion } from './lib/version.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,7 +34,7 @@ export function createLiteRouteApp(options = {}) {
 
   // Health endpoint
   app.get('/health', (req, res) => {
-    res.json({ ok: true, service: 'LiteRoute' });
+    res.json({ ok: true, service: 'LiteRoute', version: getAppVersion() });
   });
 
   // Public OpenAI-compatible proxy routes (virtual key sk-lr-...)

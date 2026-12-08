@@ -103,6 +103,7 @@ function liteRouteApp() {
     curatedModels: [],
     staticHosts: [],
     strategies: [],
+    version: '',
     selectedModelIds: [],
     selectedHostIds: [],
     activeModelId: '',
@@ -500,7 +501,13 @@ function liteRouteApp() {
       }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data?.error?.message || `خطای سرور (${res.status})`);
+        // Attach structured error fields so callers can distinguish e.g. a
+        // provider that was saved despite a failed connectivity test.
+        throw Object.assign(new Error(data?.error?.message || `خطای سرور (${res.status})`), {
+          code: data?.error?.code || '',
+          needsReauth: Boolean(data?.error?.needsReauth),
+          providerSaved: Boolean(data?.error?.providerSaved),
+        });
       }
       return data;
     },
@@ -511,6 +518,7 @@ function liteRouteApp() {
         const data = await this.apiFetch('/api/state');
         this.serverHealthy = true;
         this.user = data.user;
+        this.version = data.version || '';
         this.masterKey = data.masterKey;
         this.masterKeyMasked = data.masterKeyMasked;
         this.presets = data.presets || [];
@@ -967,6 +975,62 @@ function liteRouteApp() {
     },
 
     // --- Providers ---
+    inferPresetForUrl(url) {
+      const clean = String(url || '').trim().toLowerCase().replace(/\/+$/, '');
+      if (!clean) return '';
+      const exact = (this.presets || []).find(
+        (p) => p.baseUrl && clean === String(p.baseUrl).toLowerCase().replace(/\/+$/, '')
+      );
+      if (exact) return exact.id;
+      let host = '';
+      try {
+        host = new URL(String(url).trim()).hostname.toLowerCase();
+      } catch {
+        return '';
+      }
+      const hostMap = {
+        'api.openai.com': 'openai',
+        'api.anthropic.com': 'anthropic',
+        'generativelanguage.googleapis.com': 'gemini',
+        'openrouter.ai': 'openrouter',
+        'api.deepseek.com': 'deepseek',
+        'api.groq.com': 'groq',
+        'api.mistral.ai': 'mistral',
+        'api.x.ai': 'xai',
+        'api.together.xyz': 'together',
+        'api.fireworks.ai': 'fireworks',
+        'api.cerebras.ai': 'cerebras',
+        'open.bigmodel.cn': 'zai',
+        'api.perplexity.ai': 'perplexity',
+      };
+      return hostMap[host] || '';
+    },
+
+    // A typed URL decides the preset: keeps the site from being mislabeled
+    // (e.g. a non-OpenRouter gateway saved under the OpenRouter preset).
+    applyInferredPreset(form) {
+      const inferred = this.inferPresetForUrl(form.baseUrl);
+      if (inferred && inferred !== form.preset) {
+        form.preset = inferred;
+        if ((this.presets || []).some((p) => p.id === form.name)) {
+          form.name = inferred === 'custom' ? 'custom-llm' : inferred;
+        }
+      } else if (!inferred && form.preset === 'openrouter') {
+        form.preset = 'custom';
+        if ((this.presets || []).some((p) => p.id === form.name)) {
+          form.name = 'custom-llm';
+        }
+      }
+    },
+
+    onProviderUrlInput() {
+      this.applyInferredPreset(this.providerForm);
+    },
+
+    onEditProviderUrlInput() {
+      this.applyInferredPreset(this.editProviderModal);
+    },
+
     onPresetChange() {
       const preset = this.presets.find((p) => p.id === this.providerForm.preset);
       if (preset) {
@@ -4058,10 +4122,10 @@ function liteRouteApp() {
         mode: defaultMode,
         existingProviderId: existing?.id || '',
         existingProvider: existing,
-        preset: ir?.preset || 'openrouter',
-        providerName: ir?.providerName || 'openrouter',
-        baseUrl: ir?.baseUrl || 'https://openrouter.ai/api/v1',
-        apiKey: '',
+        preset: ir?.preset || 'custom',
+        providerName: ir?.providerName || 'custom-api',
+        baseUrl: ir?.baseUrl || '',
+        apiKey: ir?.apiKey || '',
         showApiKey: false,
         keyName: ir?.keyName || (ir?.targetModel ? `${ir.targetModel.split('/').pop()}-agent` : 'agent-key'),
         customerName: '',
@@ -4150,8 +4214,15 @@ function liteRouteApp() {
           this.toast(res.createdKey ? 'سرویس متصل شد، تست اولیه موفق بود و کلید مجازی ایجاد گردید' : 'سرویس با موفقیت ثبت شد');
         }
       } catch (err) {
-        s.error = err?.message || 'خطا در ثبت اطلاعات و راه‌اندازی';
-        this.toast(s.error, 'error');
+        if (err?.providerSaved) {
+          s.open = false;
+          s.apiKey = '';
+          await this.loadState();
+          this.toast(err.message, 'warning');
+        } else {
+          s.error = err?.message || 'خطا در ثبت اطلاعات و راه‌اندازی';
+          this.toast(s.error, 'error');
+        }
       } finally {
         s.busy = false;
       }
